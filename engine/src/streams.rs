@@ -115,19 +115,20 @@ fn props(budget: usize, level: u32) -> lzma_stream::LzmaEncProps {
 fn encode(r: &Request, format: &str, input: &mut File, out: &mut dyn Write) -> Result<(), String> {
     match format {
         "zstd" => {
-            let mut writer =
-                zstd::stream::write::Encoder::new(out, level(r, 3, 1, 19)? as i32).map_err(err)?;
-            copy(input, &mut writer)?;
-            writer.finish().map_err(err)?;
+            let level = mzstd::Level::try_from(level(r, 3, 1, 19)? as i32).map_err(err)?;
+            let config = mzstd::EncoderConfig::default().with_level(level);
+            let mut encoder = mzstd::Compressor::new(config).map_err(err)?;
+            copy(&mut encoder.reader(input, Default::default()), out)?;
         }
         "br" => {
-            let params = brotli::enc::BrotliEncoderParams {
-                quality: level(r, 5, 0, 11)? as i32,
-                lgwin: 22,
-                ..Default::default()
-            };
-            let mut output = out;
-            brotli::BrotliCompress(input, &mut output, &params).map_err(err)?;
+            let quality = mbrotli::Quality::try_from(level(r, 5, 0, 11)? as u8).map_err(err)?;
+            let window = mbrotli::Window::standard(22).map_err(err)?;
+            let config = mbrotli::EncoderConfig::default()
+                .with_quality(quality)
+                .with_window(window);
+            let mut encoder = mbrotli::Compressor::new(config).map_err(err)?;
+            let mut compressed = encoder.reader(input, Default::default()).map_err(err)?;
+            copy(&mut compressed, out)?;
         }
         "bz2" => {
             let mut writer = bzip2_turbo::Encoder::new(
@@ -283,9 +284,11 @@ fn decode(r: &Request, format: &str, input: File, out: &mut dyn Write) -> Result
     let mut reader = BufReader::with_capacity(65536, input);
     let bytes = match format {
         "zstd" => {
-            let mut decoder = zstd::stream::read::Decoder::with_buffer(&mut reader).map_err(err)?;
-            decoder.window_log_max((budget / 2).ilog2()).map_err(err)?;
-            copy(&mut decoder, out)?
+            let limits = mzstd::DecodeLimits::DEFAULT
+                .with_max_window_log((budget / 2).ilog2() as u8)
+                .map_err(err)?;
+            let mut decoder = mzstd::Decompressor::new(limits.into());
+            copy(&mut decoder.reader(&mut reader), out)?
         }
         "xz" => {
             let mut options = lzma_stream::XzOptions::default();
@@ -333,10 +336,13 @@ fn decode(r: &Request, format: &str, input: File, out: &mut dyn Write) -> Result
         }
         "gz" => copy(&mut flate2::bufread::MultiGzDecoder::new(&mut reader), out)?,
         "br" => {
-            let mut decoder = brotli::Decompressor::new(&mut reader, 1);
-            let count = copy(&mut decoder, out)?;
-            drop(decoder);
-            if !reader.fill_buf().map_err(err)?.is_empty() {
+            let mut decoder = mbrotli::Decompressor::new(Default::default()).map_err(err)?;
+            let mut decoded = decoder
+                .reader(&mut reader, Default::default())
+                .map_err(err)?;
+            let count = copy(&mut decoded, out)?;
+            let parts = decoded.into_parts();
+            if !parts.unread_input.is_empty() || !parts.reader.fill_buf().map_err(err)?.is_empty() {
                 return Err(
                     "Trailing bytes or concatenated Brotli streams are not supported".into(),
                 );
