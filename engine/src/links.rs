@@ -1,7 +1,7 @@
 //! Resolve opt-in link copies solely against regular members of the same archive.
 use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Member {
     pub name: String,
     pub size: u64,

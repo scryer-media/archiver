@@ -21,6 +21,7 @@ flate2 = { version = "=1.1.11", features = ["zlib-rs"] }
 lamfold = { version = "=0.1.5", default-features = false, features = ["std"] }
 lamfold-iso = { version = "=0.1.2", default-features = false, features = ["std", "zisofs"] }
 lamfold-udf = { version = "=0.1.1", default-features = false, features = ["std"] }
+tar = { version = "=0.4.46", default-features = false }
 [profile.release]
 opt-level = 3
 lto = true

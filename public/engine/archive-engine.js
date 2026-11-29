@@ -285,7 +285,7 @@ function initRuntime() {
   if (!Module["noFSInit"] && !FS.initialized) FS.init();
   TTY.init();
   // End ATINITS hooks
-  wasmExports["M"]();
+  wasmExports["L"]();
   // Begin ATPOSTCTORS hooks
   FS.ignorePermissions = false;
   // End ATPOSTCTORS hooks
@@ -3830,24 +3830,6 @@ var _environ_sizes_get = (penviron_count, penviron_buf_size) => {
   return 0;
 };
 
-var runtimeKeepaliveCounter = 0;
-
-var keepRuntimeAlive = () => noExitRuntime || runtimeKeepaliveCounter > 0;
-
-var _proc_exit = code => {
-  EXITSTATUS = code;
-  if (!keepRuntimeAlive()) {
-    Module["onExit"]?.(code);
-    ABORT = true;
-  }
-  quit_(code, new ExitStatus(code));
-};
-
-/** @param {boolean|number=} implicit */ var exitJS = (status, implicit) => {
-  EXITSTATUS = status;
-  _proc_exit(status);
-};
-
 function _fd_close(fd) {
   try {
     var stream = SYSCALLS.getStreamFromFD(fd);
@@ -4014,6 +3996,24 @@ function _fd_write(fd, iov, iovcnt, pnum) {
 
 var _random_get = (buffer, size) => randomFill(HEAPU8.subarray(buffer, buffer + size));
 
+var runtimeKeepaliveCounter = 0;
+
+var keepRuntimeAlive = () => noExitRuntime || runtimeKeepaliveCounter > 0;
+
+var _proc_exit = code => {
+  EXITSTATUS = code;
+  if (!keepRuntimeAlive()) {
+    Module["onExit"]?.(code);
+    ABORT = true;
+  }
+  quit_(code, new ExitStatus(code));
+};
+
+/** @param {boolean|number=} implicit */ var exitJS = (status, implicit) => {
+  EXITSTATUS = status;
+  _proc_exit(status);
+};
+
 var handleException = e => {
   // Certain exception types we do not treat as errors since they are used for
   // internal control flow.
@@ -4109,8 +4109,6 @@ var writeArrayToMemory = (array, buffer) => {
 
 var syscallGetVarargP = syscallGetVarargI;
 
-var _exit = exitJS;
-
 FS.createPreloadedFile = FS_createPreloadedFile;
 
 FS.preloadFile = FS_preloadFile;
@@ -4154,65 +4152,64 @@ Module["WORKERFS"] = WORKERFS;
 // End JS library exports
 // end include: postlibrary.js
 // Imports from the Wasm binary.
-var _free, _malloc, _engine_free, _engine_heap_bytes, _engine_run, _main, _emscripten_stack_get_end, _emscripten_stack_get_base, ___trap, _emscripten_stack_init, __emscripten_stack_restore, __emscripten_stack_alloc, _emscripten_stack_get_current, ___set_stack_limits, memory, __indirect_function_table, wasmMemory;
+var _malloc, _free, _engine_free, _engine_heap_bytes, _engine_run, _main, _emscripten_stack_get_end, _emscripten_stack_get_base, ___trap, _emscripten_stack_init, __emscripten_stack_restore, __emscripten_stack_alloc, _emscripten_stack_get_current, ___set_stack_limits, memory, __indirect_function_table, wasmMemory;
 
 function assignWasmExports(wasmExports) {
+  _malloc = Module["_malloc"] = wasmExports["M"];
   _free = Module["_free"] = wasmExports["N"];
-  _malloc = Module["_malloc"] = wasmExports["O"];
-  _engine_free = Module["_engine_free"] = wasmExports["P"];
-  _engine_heap_bytes = Module["_engine_heap_bytes"] = wasmExports["Q"];
-  _engine_run = Module["_engine_run"] = wasmExports["R"];
-  _main = Module["_main"] = wasmExports["S"];
-  _emscripten_stack_get_end = wasmExports["T"];
-  _emscripten_stack_get_base = wasmExports["U"];
-  ___trap = wasmExports["V"];
-  _emscripten_stack_init = wasmExports["W"];
-  __emscripten_stack_restore = wasmExports["X"];
-  __emscripten_stack_alloc = wasmExports["Y"];
-  _emscripten_stack_get_current = wasmExports["Z"];
-  ___set_stack_limits = Module["___set_stack_limits"] = wasmExports["_"];
-  memory = wasmMemory = wasmExports["L"];
+  _engine_free = Module["_engine_free"] = wasmExports["O"];
+  _engine_heap_bytes = Module["_engine_heap_bytes"] = wasmExports["P"];
+  _engine_run = Module["_engine_run"] = wasmExports["Q"];
+  _main = Module["_main"] = wasmExports["R"];
+  _emscripten_stack_get_end = wasmExports["S"];
+  _emscripten_stack_get_base = wasmExports["T"];
+  ___trap = wasmExports["U"];
+  _emscripten_stack_init = wasmExports["V"];
+  __emscripten_stack_restore = wasmExports["W"];
+  __emscripten_stack_alloc = wasmExports["X"];
+  _emscripten_stack_get_current = wasmExports["Y"];
+  ___set_stack_limits = Module["___set_stack_limits"] = wasmExports["Z"];
+  memory = wasmMemory = wasmExports["K"];
   __indirect_function_table = wasmExports["__indirect_function_table"];
 }
 
 var wasmImports = {
   /** @export */ a: ___handle_stack_overflow,
   /** @export */ l: ___syscall_chmod,
-  /** @export */ K: ___syscall_fchmod,
+  /** @export */ J: ___syscall_fchmod,
   /** @export */ c: ___syscall_fcntl64,
-  /** @export */ J: ___syscall_fstat64,
-  /** @export */ I: ___syscall_ftruncate64,
-  /** @export */ H: ___syscall_getcwd,
-  /** @export */ G: ___syscall_getdents64,
-  /** @export */ F: ___syscall_linkat,
-  /** @export */ E: ___syscall_lstat64,
+  /** @export */ I: ___syscall_fstat64,
+  /** @export */ H: ___syscall_ftruncate64,
+  /** @export */ G: ___syscall_getcwd,
+  /** @export */ F: ___syscall_getdents64,
+  /** @export */ E: ___syscall_linkat,
+  /** @export */ D: ___syscall_lstat64,
   /** @export */ k: ___syscall_mkdirat,
-  /** @export */ D: ___syscall_newfstatat,
+  /** @export */ C: ___syscall_newfstatat,
   /** @export */ j: ___syscall_openat,
   /** @export */ i: ___syscall_readlinkat,
   /** @export */ h: ___syscall_renameat,
-  /** @export */ C: ___syscall_rmdir,
-  /** @export */ B: ___syscall_stat64,
+  /** @export */ B: ___syscall_rmdir,
+  /** @export */ A: ___syscall_stat64,
   /** @export */ g: ___syscall_unlinkat,
-  /** @export */ r: __abort_js,
-  /** @export */ q: __mktime_js,
-  /** @export */ p: __tzset_js,
-  /** @export */ A: _clock_time_get,
-  /** @export */ o: _emscripten_get_heap_max,
+  /** @export */ q: __abort_js,
+  /** @export */ p: __mktime_js,
+  /** @export */ o: __tzset_js,
+  /** @export */ z: _clock_time_get,
+  /** @export */ n: _emscripten_get_heap_max,
   /** @export */ b: _emscripten_get_now,
-  /** @export */ n: _emscripten_resize_heap,
-  /** @export */ z: _environ_get,
-  /** @export */ y: _environ_sizes_get,
-  /** @export */ m: _exit,
+  /** @export */ m: _emscripten_resize_heap,
+  /** @export */ y: _environ_get,
+  /** @export */ x: _environ_sizes_get,
   /** @export */ d: _fd_close,
-  /** @export */ x: _fd_fdstat_get,
-  /** @export */ w: _fd_pread,
-  /** @export */ v: _fd_pwrite,
+  /** @export */ w: _fd_fdstat_get,
+  /** @export */ v: _fd_pread,
+  /** @export */ u: _fd_pwrite,
   /** @export */ f: _fd_read,
-  /** @export */ u: _fd_seek,
-  /** @export */ t: _fd_sync,
+  /** @export */ t: _fd_seek,
+  /** @export */ s: _fd_sync,
   /** @export */ e: _fd_write,
-  /** @export */ s: _random_get
+  /** @export */ r: _random_get
 };
 
 // include: postamble.js

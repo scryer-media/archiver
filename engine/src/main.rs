@@ -8,6 +8,8 @@ mod parity;
 mod rar_verify;
 mod streams;
 mod tar;
+mod tar_reader;
+mod tar_writer;
 mod volumes;
 use serde::Deserialize;
 use serde_json::{Value, json};

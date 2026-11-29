@@ -1,3 +1,3 @@
-// Current TAR assertions run against the maintained native library, not a legacy parser.
+// Run TAR coverage through the application WebAssembly engine.
 await import('./tar-native-library.mjs');
 await import('./zip-links.mjs');
