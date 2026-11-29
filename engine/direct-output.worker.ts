@@ -3,7 +3,7 @@ import { ZipStream } from './zip-stream';
 let root: FileSystemDirectoryHandle;
 let download:WritableStreamDefaultWriter<Uint8Array>|undefined,downloadPath:string|undefined,downloadPosition=0,downloadClosed=false;
 // Set when a download packs every extracted file into one ZIP instead of carrying a single file.
-let zip:ZipStream|undefined;
+let zip:ZipStream|undefined,zipDownload=false;
 let state: Int32Array, payload: Uint8Array, progress: MessagePort | undefined;
 const writers = new Map<string, FileSystemWritableFileStream>();
 const registerPath=destinationPathRegistry();
@@ -40,7 +40,7 @@ const commit=async(path:string,writer:FileSystemWritableFileStream)=>{
 };
 const handleMessage = async ({data}:MessageEvent) => {
   if (data.init) {
-    download=data.download?.getWriter();if(download&&data.zip){const sink=download;zip=new ZipStream(bytes=>sink.write(bytes));}root=data.directory;state=new Int32Array(data.shared,0,4);payload=new Uint8Array(data.shared,16);progress=data.progress;totals=data.totals;report(false,true);
+    download=data.download?.getWriter();zipDownload=!!download&&data.zip===true;root=data.directory;state=new Int32Array(data.shared,0,4);payload=new Uint8Array(data.shared,16);progress=data.progress;totals=data.totals;report(false,true);
     if(data.commandPort)data.commandPort.onmessage=handleMessage;
     self.postMessage({ready:true});return;
   }
@@ -50,7 +50,8 @@ const handleMessage = async ({data}:MessageEvent) => {
     const {op,path,position,length}=data;
     if(op==='totals'){totals={totalBytes:position,totalFiles:length};report(false,true);Atomics.store(state,1,0);return;}
     if(path)registerPath(path);
-    if(zip){
+    if(zipDownload){
+      zip??=await ZipStream.create(bytes=>download!.write(bytes));
       // Files arrive one after another and are written front to back; anything else cannot be streamed.
       if(op==='mkdir')await zip.directory(path);
       else if(op==='time')zip.setTime(path,position);
@@ -85,6 +86,7 @@ const handleMessage = async ({data}:MessageEvent) => {
     else throw new Error('Unsupported direct output operation');
     Atomics.store(state,1,0);
   } catch(error) {
+    zip?.dispose();
     const bytes=new TextEncoder().encode((error as Error).message || String(error));payload.set(bytes.subarray(0,payload.length));Atomics.store(state,1,Math.min(bytes.length,payload.length));
   } finally {clearInterval(heartbeat);Atomics.store(state,0,1);Atomics.notify(state,0);}
 };

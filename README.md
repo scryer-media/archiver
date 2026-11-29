@@ -39,13 +39,15 @@ npm run check   # type check and tests
 npm run build   # production build in dist/
 ```
 
-The archive engine is Rust compiled to WebAssembly. A prebuilt copy is committed in `public/engine/`, so you only need to rebuild it after changing `engine/`. That needs Rust with the `wasm32-unknown-emscripten` target, Emscripten, CMake and Python:
+The archive engine is Rust compiled to WebAssembly. A prebuilt copy is committed in `public/engine/`. To rebuild it after changing `engine/`, install Rust with the `wasm32-unknown-emscripten` target, Emscripten and Binaryen (`wasm-opt`), then run:
 
 ```sh
 sh engine/build.sh
 ```
 
-All Rust dependencies are pinned to exact crates.io versions in `engine/Cargo.toml`. The build downloads a pinned libarchive release and checks its hash.
+The engine uses the Rust `zip` crate to read archives and create Store, Deflate, and AES-256 ZIPs. Download bundles use a streaming Rust ZIP64 writer that can wait for the browser between directory records. The tests use zip.js to check interoperability.
+
+All Rust dependencies are pinned to exact crates.io versions in `engine/Cargo.toml`.
 
 ## Issues
 
@@ -53,4 +55,4 @@ Found a bug or an archive that won't open? [Open an issue](https://github.com/sc
 
 ## License
 
-[Apache-2.0](LICENSE). Third-party license texts are in `engine/licenses/` and `public/licenses/`. The RAR reader is based on unRAR, whose license allows extracting RAR files but not creating them.
+[Apache-2.0](LICENSE). Third-party license texts are in `engine/licenses/`. The RAR reader is based on unRAR, whose license allows extracting RAR files but not creating them.

@@ -8,7 +8,12 @@ mod parity;
 mod rar_verify;
 mod streams;
 mod tar;
+mod tar_reader;
+mod tar_writer;
 mod volumes;
+mod zip_download;
+mod zip_reader;
+mod zip_writer;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -286,12 +291,14 @@ fn validate_request(r: &Request) -> Result<(), String> {
         return Err("ISO images can be opened but not created".into());
     }
     if r.op == "create"
-        && !matches!(r.format.as_str(), "" | "7z" | "tar" | "par2")
+        && !matches!(r.format.as_str(), "" | "7z" | "zip" | "tar" | "par2")
         && streams::canonical(&r.format).is_none()
     {
         return Err(format!("Unsupported creation format: {}", r.format));
     }
-    if !r.file_options.is_empty() && !(r.op == "create" && matches!(r.format.as_str(), "" | "7z")) {
+    if !r.file_options.is_empty()
+        && !(r.op == "create" && matches!(r.format.as_str(), "" | "7z" | "zip"))
+    {
         return Err("Per-file encoding options are supported only for archive creation".into());
     }
     if let Some(only) = &r.only {
@@ -330,9 +337,9 @@ fn validate_request(r: &Request) -> Result<(), String> {
         return Err("An input file cannot also be a parent directory".into());
     }
     if !r.directories.is_empty()
-        && !(r.op == "create" && matches!(r.format.as_str(), "" | "7z" | "tar"))
+        && !(r.op == "create" && matches!(r.format.as_str(), "" | "7z" | "zip" | "tar"))
     {
-        return Err("Directory entries are supported only for 7z and TAR creation".into());
+        return Err("Directory entries are supported only for ZIP, 7z and TAR creation".into());
     }
     Ok(())
 }
@@ -340,6 +347,16 @@ fn run(r: Request) -> Result<Value, String> {
     validate_request(&r)?;
     let memory_budget = r.memory_budget()?;
     fs::create_dir_all("/out").map_err(err)?;
+    if r.op == "create" && r.format == "zip" {
+        return zip_writer::create(&r);
+    }
+    if matches!(r.op.as_str(), "list" | "extract")
+        && (r.format == "zip"
+            || (r.format.is_empty()
+                && matches!(r.paths.as_slice(), [path] if path.to_ascii_lowercase().ends_with(".zip"))))
+    {
+        return zip_reader::run(&r);
+    }
     if r.format == "tar" {
         return tar::run(&r);
     }

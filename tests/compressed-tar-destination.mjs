@@ -1,3 +1,4 @@
+import * as delivery from '../src/delivery.ts';
 import * as outputBudget from '../engine/output-budget.ts';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -14,7 +15,7 @@ const compile=async path=>ts.transpileModule((await readFile(new URL(path,import
 const context=vm.createContext({File,Blob,Uint8Array,TextEncoder,TextDecoder,ReadableStream,WritableStream,TransformStream,DOMException,crypto:webcrypto,performance,navigator:{storage:{}},setTimeout,clearTimeout,URL,console});
 const load=(source,require)=>{const exports={};vm.runInContext('(function(exports,require){'+source+'\n})',context)(exports,require);return exports;};
 const destination=load(await compile('../engine/destination.ts'),()=>{throw Error('Unexpected destination import');}),storage=load(await compile('../engine/storage.ts'),()=>{throw Error('Unexpected storage import');});
-const {ArchiveEngine}=load(await compile('../src/tool-engine.ts'),name=>name.includes('output-budget')?outputBudget:name.includes('client')?{ArchiveEngine:class{}}:name.includes('destination')?destination:name.includes('storage')?storage:{});
+const {ArchiveEngine}=load(await compile('../src/tool-engine.ts'),name=>name==='./delivery'?delivery:name.includes('output-budget')?outputBudget:name.includes('client')?{ArchiveEngine:class{}}:name.includes('destination')?destination:name.includes('storage')?storage:{});
 const notFound=()=>new DOMException('Absent','NotFoundError');let memberWrites=0;
 class Directory{
  constructor(path=''){this.path=path;this.children=new Map();}

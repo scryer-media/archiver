@@ -7,6 +7,7 @@ import { createDestination, removeDestination, type DestinationJob } from '../en
 import { acquireStorageLease, removeStorage, type StorageLease } from '../engine/storage';
 import { selectEntries } from '../engine/selection';
 import { recoverySetName } from './archive-groups';
+import { compressedTar, streamFormatFor } from './delivery';
 /** The ZIP download's name: the archive's name without its archive extensions, such as `photos.part01.rar` → `photos.zip`. */
 export function zipDownloadName(files:File[]):string{
   const first=[...files].map(file=>file.name).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))[0]??'';
@@ -71,7 +72,7 @@ export class ArchiveEngine {
   inspect(files: File[], password?: string, format?: string, options:ExtractionOptions={}) {
     return this.exclusive(async () => {
       if(this.isTarStream(files))return {complete:true,files:[],streamable:false,totalBytes:undefined as number|undefined};
-      if(files.length===1&&(/\.(gz|zst|zstd|br|xz|bz2|bzip2|lzma|lz4|deflate|zlib)$/i.test(files[0].name)||!!format&&['gz','zstd','br','xz','bz2','lzma','lz4','deflate','zlib'].includes(format)))return {complete:true,files:[],streamable:true,totalBytes:undefined as number|undefined};
+      if(this.rawStream(files,format))return {complete:true,files:[],streamable:true,totalBytes:undefined as number|undefined};
       const listed=(await this.listInternal(files,password,format,options)).entries,members=listed&&selectEntries(listed,options.only).filter(entry=>!entry.isDirectory);
       const total=members?.reduce((sum,entry)=>sum+entry.size,0);
       return {complete:true,files:[],streamable:members?.length===1&&(!members[0].isLink||options.links==='copy-safe'),totalBytes:members?.every(entry=>Number.isSafeInteger(entry.size)&&entry.size>=0)&&Number.isSafeInteger(total)?total:undefined};
@@ -98,7 +99,7 @@ export class ArchiveEngine {
         if(!raw){
           const metadata=await this.listInternal(files,password,format,options),members=metadata.entries&&selectEntries(metadata.entries,options.only).filter(entry=>!entry.isDirectory);
           if(!members||members.length!==1)throw new Error('Streamed download extraction requires exactly one file; choose a folder for multiple files');
-          if(members[0].isLink===undefined&&!await this.fallbackFiles(files))throw new Error('Native runtime needs an update before safe streamed archive downloads are available');
+          if(members[0].isLink===undefined)throw new Error('Native runtime needs an update before safe streamed archive downloads are available');
           if(members[0].isLink&&options.links!=='copy-safe')throw new Error('Archive links are not downloaded');
           name=members[0].name;
           if(!name||name.startsWith('/')||/[\\\0:]/.test(name)||name.split('/').some(part=>!part||part==='.'||part==='..'))throw new Error('Unsafe archive output path');
@@ -108,8 +109,8 @@ export class ArchiveEngine {
       }
       if (!destination) return this.extractInternal(files,password,format,undefined,undefined,options);
       const epoch=this.cancellationEpoch;
-      const browserInput=!format?await this.fallbackFiles(files):undefined;
-      if(!this.isTarStream(files)&&(options.links==='copy-safe'||format==='zip'||format==='tar'||!format&&browserInput)){await this.listInternal(files,password,format,options);this.checkEpoch(epoch);}
+      const archiveFormat=format??await this.zipOrTar(files);
+      if(!this.isTarStream(files)&&(options.links==='copy-safe'||archiveFormat==='zip'||archiveFormat==='tar')){await this.listInternal(files,password,format,options);this.checkEpoch(epoch);}
       const job=await createDestination(destination);
       try {
         this.checkEpoch(epoch);this.destinations.push(job);
@@ -162,19 +163,22 @@ export class ArchiveEngine {
     finally{job.release();this.downloads=this.downloads.filter(item=>item!==job);}
   }
   /** A lone compressed stream (not a TAR): it decodes to one file, so it never needs a ZIP. */
-  private rawStream(files:File[],format?:string){return files.length===1&&!this.isTarStream(files)&&(/\.(gz|zst|zstd|br|xz|bz2|bzip2|lzma|lz4|deflate|zlib)$/i.test(files[0].name)||!!format&&['gz','zstd','br','xz','bz2','lzma','lz4','deflate','zlib'].includes(format));}
+  private rawStream(files:File[],format?:string){return files.length===1&&!compressedTar(files[0].name)&&!!streamFormatFor(files[0].name,format);}
   private checkEpoch(epoch: number): void { if (epoch !== this.cancellationEpoch) throw new Error('Operation cancelled'); }
-  private async fallbackFiles(files: File[]): Promise<File[] | undefined> {
+  private async zipOrTar(files: File[]): Promise<'zip' | 'tar' | undefined> {
     if (files.length !== 1) return;
     const file = files[0];
-    if (/\.(zip|tar)$/i.test(file.name)) return files;
+    if (/\.zip$/i.test(file.name)) return 'zip';
+    if (/\.tar$/i.test(file.name)) return 'tar';
     const header = new Uint8Array(await file.slice(0, 512).arrayBuffer());
-    if (header[0] === 0x50 && header[1] === 0x4b) return files;
-    if (new TextDecoder().decode(header.slice(257, 262)) === 'ustar') return [new File([file], file.name + '.tar')];
+    if (header[0] === 0x50 && header[1] === 0x4b) return 'zip';
+    if (new TextDecoder().decode(header.slice(257, 262)) === 'ustar') return 'tar';
   }
   /** ISO 9660 and UDF disc images, read by the engine's lamfold reader. */
   private isDiscImage(files: File[], format?: string) { return format==='iso'||!format&&files.length===1&&/\.iso$/i.test(files[0].name); }
-  private isTarStream(files: File[]) { return files.length === 1 && /(?:\.tar\.(gz|zst|zstd|br|xz|bz2|bzip2|lzma|lz4|deflate|zlib)|\.tgz)$/i.test(files[0].name); }
+  private isTarStream(files: File[]) {
+    return files.length === 1 && compressedTar(files[0].name);
+  }
   private async decodeTar(file: File, password?: string, format?: string, epoch = this.cancellationEpoch): Promise<File> {
     this.checkEpoch(epoch);
     if (this.decodedTar?.input === file) return this.decodedTar.file;
@@ -190,10 +194,9 @@ export class ArchiveEngine {
     const epoch = this.cancellationEpoch;
     if (this.isTarStream(files)) { const decoded = await this.decodeTar(files[0], password, format, epoch); this.checkEpoch(epoch); this.stage='list-tar';return this.native.list([decoded],undefined,'tar',options); }
     if(this.isDiscImage(files,format)){this.stage='list-iso';return this.native.list(files,undefined,'iso',options);}
-    const fallback = !format ? await this.fallbackFiles(files) : ['zip','tar'].includes(format) ? files.map(file => new File([file], 'archive.' + format)) : undefined;
+    const archiveFormat = format ?? await this.zipOrTar(files);
     this.checkEpoch(epoch);
-    if(format==='tar'||fallback?.[0]?.name.toLowerCase().endsWith('.tar'))return this.native.list(fallback||files,password,'tar',options);
-    return fallback ? this.fallback('list', fallback, password,undefined,undefined,undefined,undefined,undefined,options) : this.native.list(files, password, format,options);
+    return this.native.list(files,password,archiveFormat,options);
   }
   private async extractInternal(files: File[], password?: string, format?: string, outputDirectory?: FileSystemDirectoryHandle, downloadStream?: WritableStream<Uint8Array>,options:ExtractionOptions={}): Promise<EngineResult> {
     const epoch = this.cancellationEpoch;
@@ -209,8 +212,8 @@ export class ArchiveEngine {
       }
       const decoded = await this.decodeTar(files[0], password, format, epoch); this.checkEpoch(epoch); this.stage='extract-tar';return this.native.extract([decoded],undefined,'tar',undefined,downloadStream,options);
     }
-    const streamFormat=format||files[0]?.name.toLowerCase().match(/\.(gz|zstd|zst|br|deflate|zlib|xz|bz2|bzip2|lzma|lz4)$/)?.[1];
-    if(files.length===1&&streamFormat&&['gz','gzip','zstd','zst','br','brotli','deflate','zlib','xz','bz2','bzip2','lzma','lz4'].includes(streamFormat)){
+    const streamFormat=files.length===1 ? streamFormatFor(files[0].name,format) : undefined;
+    if(streamFormat){
       if(password&&options.streamBackend==='native')throw Error('Browser stream decompression does not support passwords');
       const direct=!!outputDirectory||!!downloadStream;
       if(!password&&chooseNativeStream(streamFormat,'decompress',options,direct)){
@@ -221,10 +224,9 @@ export class ArchiveEngine {
       return this.native.extract(files,password,format,outputDirectory,downloadStream,options);
     }
     if(this.isDiscImage(files,format)){this.stage='extract-iso';return this.native.extract(files,undefined,'iso',outputDirectory,downloadStream,options);}
-    const fallback = !format ? await this.fallbackFiles(files) : ['zip','tar'].includes(format) ? files.map(file => new File([file], 'archive.' + format)) : undefined;
+    const archiveFormat = format ?? await this.zipOrTar(files);
     this.checkEpoch(epoch);
-    if(format==='tar'||fallback?.[0]?.name.toLowerCase().endsWith('.tar'))return this.native.extract(fallback||files,password,'tar',outputDirectory,downloadStream,options);
-    return fallback ? this.fallback('extract', fallback, password, undefined, undefined, outputDirectory, downloadStream,undefined,options) : this.native.extract(files, password, format, outputDirectory, downloadStream,options);
+    return this.native.extract(files,password,archiveFormat,outputDirectory,downloadStream,options);
   }
   /**
    * Any archive or stream with PAR2 recovery files. The archive is prepared first and takes its final name,
@@ -269,7 +271,7 @@ export class ArchiveEngine {
       if(options.password)throw Error('Standalone streams do not support archive passwords');
       if(chooseNativeStream(format,'compress',options)) {this.stage='browser-compress';return this.fallback('create',files,undefined,format,undefined,undefined,options.downloadStream,options);}
     }
-    return ['7z', 'tar', 'par2', ...streams].includes(format) ? this.native.create(files, options) : this.fallback('create', files, options.password, format, options.directories,undefined,options.downloadStream,options);
+    return this.native.create(files, options);
   }
   operate(op: 'embed' | 'verifyEmbedded' | 'repairEmbedded' | 'removeEmbedded' | 'rebuildParity', files: File[], options?: CreateOptions) { return this.exclusive(() => this.native.operate(op, files, options),options?.outputLimitBytes,files); }
   embed(files: File[], options?: CreateOptions) { return this.operate('embed', files, options); }

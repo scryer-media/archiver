@@ -1,9 +1,19 @@
-import {mkdir,writeFile,readFile,readdir} from 'node:fs/promises';
+import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 const repo=process.env.HARNESS_REPO||process.cwd(),url=process.env.APP_URL||'http://127.0.0.1:4185',endpoint=process.env.ENDPOINT||'http://127.0.0.1:9230';
 const {openBrowserSession}=await import(pathToFileURL(repo+'/tests/lib/browser-session.mjs'));
-const root='/private/tmp/archive-native-stream-browser-'+Date.now();await mkdir(root);const report={status:'RUNNING',root,url,endpoint,implementation:{}};for(const name of ['src/native-stream.ts','src/tool-engine.ts','src/fallback.worker.ts','src/main.ts','engine/client.ts','engine/worker.ts','src/archive-metadata.ts','src/delivery.ts','engine/create-plan.ts','engine/destination.ts','engine/direct-output.ts','engine/direct-output.worker.ts','engine/download.ts','public/download-sw.js','package-lock.json','vite.config.ts','engine/build.rs','engine/src/tar.rs','engine/libarchive/source.json','engine/libarchive/CMakeLists.txt','engine/libarchive/budget.c','engine/libarchive/budget.h','engine/libarchive/bridge.c','engine/libarchive/resource.patch','engine/libarchive/global-pax.patch','engine/libarchive/utf8.patch','scripts/vendor-libarchive.py','public/engine/archive-engine.js','public/engine/archive_engine.wasm',...(await readdir(repo+'/engine/libarchive')).filter(name=>/\.(?:c|h|patch|json)$/.test(name)).map(name=>'engine/libarchive/'+name)])report.implementation[name]=createHash('sha256').update(await readFile(repo+'/'+name)).digest('hex');let page;
+const root='/private/tmp/archive-native-stream-browser-'+Date.now();await mkdir(root);
+const report={status:'RUNNING',root,url,endpoint,implementation:{}};
+for(const name of [
+ 'src/native-stream.ts','src/tool-engine.ts','src/fallback.worker.ts','src/main.ts',
+ 'engine/client.ts','engine/worker.ts','src/archive-metadata.ts','src/delivery.ts',
+ 'engine/create-plan.ts','engine/destination.ts','engine/direct-output.ts','engine/direct-output.worker.ts',
+ 'engine/download.ts','public/download-sw.js','package-lock.json','vite.config.ts',
+ 'engine/build.sh','engine/Cargo.toml','engine/Cargo.lock','engine/src/tar.rs',
+ 'engine/src/tar_reader.rs','engine/src/tar_writer.rs','public/engine/archive-engine.js','public/engine/archive_engine.wasm',
+])report.implementation[name]=createHash('sha256').update(await readFile(repo+'/'+name)).digest('hex');
+let page;
 try{page=await openBrowserSession(endpoint,url);await page.call('Browser.setDownloadBehavior',{behavior:'allowAndName',downloadPath:root,eventsEnabled:true});
  report.api=await page.evaluate(String.raw`(async()=>{
  const {ArchiveEngine}=await import('/src/tool-engine.ts'),{ArchiveEngine:WasmEngine}=await import('/engine/client.ts'),{nativeStreamFormat,browserStream}=await import('/src/native-stream.ts');

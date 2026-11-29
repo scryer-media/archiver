@@ -61,39 +61,47 @@ export class DirectOutput {
   }
   mount(path:string):void{
     const fs=this.module.FS,memory=fs.lookupPath('/').node.mount.type;
+    const fsCall=(action:()=>void):void=>{
+      try{action();}catch(error){
+        // Keep the sink error for the worker. Native syscalls require an errno.
+        if(error===this.failure)throw new fs.ErrnoError(29); // EIO
+        throw error;
+      }
+    };
     const decorate=(node:any):any=>{
       const base=node.node_ops;
       const relative=(node:any):string=>fs.getPath(node).slice(path.length+1);
       if(fs.isDir(node.mode)){node.contents=Object.assign(Object.create(null),node.contents);node.node_ops={...base,
         mknod:(parent:any,name:string,mode:number,dev:number)=>{
           const child=decorate(base.mknod(parent,name,mode,dev));
-          if(fs.isDir(mode)){if(relative(child)!=='.work')this.call('mkdir',relative(child));}
+          if(fs.isDir(mode)){if(relative(child)!=='.work')fsCall(()=>this.call('mkdir',relative(child)));}
           else if(!fs.isFile(mode))throw new fs.ErrnoError(63);else this.count++;
           return child;
         },
         rename:()=>{throw new fs.ErrnoError(63);},
         symlink:()=>{throw new fs.ErrnoError(63);},
-        unlink:(parent:any,name:string)=>{this.call('unlink',relative(fs.lookupNode(parent,name)));base.unlink(parent,name);},
+        unlink:(parent:any,name:string)=>{fsCall(()=>this.call('unlink',relative(fs.lookupNode(parent,name))));base.unlink(parent,name);},
       };}
       else if(fs.isFile(node.mode)){
         let size=0;
         node.node_ops={...base,getattr:(n:any)=>({...base.getattr(n),size,blocks:Math.ceil(size/512)}),setattr:(n:any,attrs:any)=>{
-          if(attrs.size!==undefined){this.call('truncate',relative(n),0,attrs.size);size=attrs.size;}
+          if(attrs.size!==undefined){fsCall(()=>this.call('truncate',relative(n),0,attrs.size));size=attrs.size;}
           const metadata={...attrs};delete metadata.size;base.setattr(n,metadata);
         }};
         node.stream_ops={...node.stream_ops,
-          open:()=>this.call('open',relative(node)),close:()=>this.call('close',relative(node)),
+          open:()=>fsCall(()=>this.call('open',relative(node))),close:()=>fsCall(()=>this.call('close',relative(node))),
           read:()=>{throw new fs.ErrnoError(63);},
           write:(_stream:any,buffer:Uint8Array,offset:number,length:number,position:number)=>{
+            if(this.failure)throw new fs.ErrnoError(29);
             if(!Number.isSafeInteger(position+length)||position<0)throw new Error('Invalid direct disk offset');
             for(let done=0;done<length;){
               const name=relative(node);
-              if(this.pending&&(this.pending.path!==name||this.pending.position+this.pending.length!==position+done))this.flush();
+              if(this.pending&&(this.pending.path!==name||this.pending.position+this.pending.length!==position+done))fsCall(()=>this.flush());
               this.pending??={path:name,position:position+done,length:0};
               const count=Math.min(CAPACITY-this.pending.length,length-done);
               this.payload.set(buffer.subarray(offset+done,offset+done+count),this.pending.length);
               this.pending.length+=count;done+=count;
-              if(this.pending.length===CAPACITY)this.flush();
+              if(this.pending.length===CAPACITY)fsCall(()=>this.flush());
             }
             this.writtenBytes+=length;size=Math.max(size,position+length);return length;
           },
@@ -108,6 +116,7 @@ export class DirectOutput {
   }
   /** Modification time, in milliseconds, for an entry of a ZIP download. */
   setTime(path:string,ms:number):void{this.call('time',path,ms);}
+  get error():Error|undefined{return this.failure;}
   finish():void{this.call('finish');}
   close():void{if('terminate' in this.worker)this.worker.terminate();else this.worker.close();}
 }

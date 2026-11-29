@@ -1,31 +1,81 @@
 import assert from 'node:assert/strict';
-import vm from 'node:vm';
-import {readFile} from 'node:fs/promises';
-import ts from '@typescript/typescript6';
-import * as zip from '@zip.js/zip.js';
-zip.configure({useWebWorkers:false});
-const compile=async name=>ts.transpileModule(await readFile(new URL(name,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-const destination={},metadata={},exports={};
-const context=vm.createContext({Blob,File,Uint8Array,DataView,Map,Set,Error,Promise,Number,Math,Reflect,WritableStream,TextEncoder,TextDecoder,console});
-function evaluate(source,out,require){vm.runInContext('(function(exports,require){'+source+'\n})',context)(out,require)}
-evaluate(await compile('../engine/destination.ts'),destination,()=>{throw Error('Unexpected destination dependency')});
-evaluate(await compile('../src/archive-metadata.ts'),metadata,()=>destination);
-evaluate(await compile('../src/zip-security.ts'),exports,name=>name==='@zip.js/zip.js'?zip:name.includes('destination')?destination:name.includes('archive-metadata')?metadata:(()=>{throw Error(name)})());
-const {openStrictZip,exactZipOutput,ZIP_LIMITS}=exports;
-let largestAllocation=0;
-class VirtualMetadataBlob extends Blob {
- get size(){return 128*1024*1024+22}
- slice(start=0,end=this.size){
-  const length=end-start;largestAllocation=Math.max(largestAllocation,length);assert.ok(length<=1024*1024,'Parser attempted a large allocation before metadata guard');const data=new Uint8Array(length),record=new Uint8Array(22),view=new DataView(record.buffer);view.setUint32(0,0x06054b50,true);view.setUint16(8,1,true);view.setUint16(10,1,true);view.setUint32(12,ZIP_LIMITS.metadataRead+1,true);view.setUint32(16,0,true);const position=this.size-22-start;for(let index=0;index<22;index++)if(position+index>=0&&position+index<length)data[position+index]=record[index];return new Blob([data]);
- }
+import {crc32, deflateRawSync} from 'node:zlib';
+import {runWorker} from './lib/zip-worker-harness.mjs';
+
+function footer(directorySize, directoryOffset) {
+ const record=Buffer.alloc(22);
+ record.writeUInt32LE(0x06054b50,0);
+ record.writeUInt16LE(1,8);
+ record.writeUInt16LE(1,10);
+ record.writeUInt32LE(directorySize,12);
+ record.writeUInt32LE(directoryOffset,16);
+ return record;
 }
-await assert.rejects(openStrictZip(new VirtualMetadataBlob()),/metadata read exceeds the 64 MiB limit/);assert.ok(largestAllocation<1024*1024);
-async function sinkCase(expected,parts,{closeError=false,writeError=false}={}){
- let bytes=0,aborted=false,closed=false;const sink=new WritableStream({write(chunk){if(writeError)throw Error('downstream disk failure');bytes+=chunk.byteLength},close(){if(closeError)throw Error('downstream commit failure');closed=true},abort(){aborted=true}});const target=exactZipOutput(sink,expected,{written:0,limit:expected}).getWriter();return{target,state:()=>({bytes,aborted,closed})};
+
+const MiB=1024*1024;
+const guarded=await runWorker(new File([],'virtual.zip'),'list',{
+ virtualInput:{size:64*MiB+23,tail:footer(64*MiB+1,0),maxSlice:4*MiB,maxReadBytes:8*MiB}
+});
+assert.match(guarded.result.error,/metadata read exceeds the 64 MiB limit/);
+
+const content=Buffer.from('abc');
+function archiveWithDeclaredSize(declaredSize) {
+ const name=Buffer.from('payload.bin'), encoded=deflateRawSync(content), checksum=crc32(content);
+ const local=Buffer.alloc(30);
+ local.writeUInt32LE(0x04034b50,0);
+ local.writeUInt16LE(20,4);
+ local.writeUInt16LE(8,8);
+ local.writeUInt16LE(0x0021,12);
+ local.writeUInt32LE(checksum,14);
+ local.writeUInt32LE(encoded.length,18);
+ local.writeUInt32LE(declaredSize,22);
+ local.writeUInt16LE(name.length,26);
+ const central=Buffer.alloc(46);
+ central.writeUInt32LE(0x02014b50,0);
+ central.writeUInt16LE((3<<8)|20,4);
+ local.copy(central,6,4,28);
+ central.writeUInt32LE((0o100644<<16)>>>0,38);
+ return new File([
+  local,name,encoded,central,name,footer(central.length+name.length,local.length+name.length+encoded.length)
+ ],'resource.zip');
 }
-let test=await sinkCase(3);await test.target.write(new Uint8Array(3));await test.target.close();assert.deepEqual(test.state(),{bytes:3,aborted:false,closed:true});
-test=await sinkCase(3);await assert.rejects(test.target.write(new Uint8Array(4)),/exceeds/);assert.deepEqual(test.state(),{bytes:0,aborted:true,closed:false});
-test=await sinkCase(3);await test.target.write(new Uint8Array(2));await assert.rejects(test.target.close(),/size mismatch/);assert.deepEqual(test.state(),{bytes:2,aborted:true,closed:false});
-test=await sinkCase(1,[],{writeError:true});await assert.rejects(test.target.write(new Uint8Array(1)),/disk failure/);assert.equal(test.state().closed,false);
-test=await sinkCase(1,[],{closeError:true});await test.target.write(new Uint8Array(1));await assert.rejects(test.target.close(),/commit failure/);assert.equal(test.state().closed,false);
-console.log('ZIP resource contracts passed: virtual oversized central directory rejected before allocation, exact/overrun/short writes, disk-write and close-commit failures');
+
+const exact=await runWorker(archiveWithDeclaredSize(3),'extract');
+assert.equal(exact.result.error,undefined);
+assert.deepEqual(Buffer.concat(exact.chunks),content);
+assert.equal(exact.closed,true);
+assert.equal(exact.aborted,false);
+
+const overrun=await runWorker(archiveWithDeclaredSize(2),'extract');
+assert.match(overrun.result.error,/larger than its declared uncompressed size|exceeds its declared size or quota/);
+assert.ok(overrun.bytes<=2);
+assert.equal(overrun.closed,false);
+assert.equal(overrun.aborted,true);
+
+const short=await runWorker(archiveWithDeclaredSize(4),'extract');
+assert.match(short.result.error,/size mismatch/);
+assert.equal(short.bytes,content.length);
+assert.equal(short.closed,false);
+assert.equal(short.aborted,true);
+
+const source=archiveWithDeclaredSize(3);
+let attemptedClose=false;
+const brokenDisk=new WritableStream({
+ write(){throw Error('downstream disk failure');},
+ close(){attemptedClose=true;}
+});
+const failedWrite=await runWorker(source,'extract',{sink:brokenDisk});
+assert.match(failedWrite.result.error,/downstream disk failure/);
+assert.equal(attemptedClose,false);
+
+let accepted=0, commits=0;
+const brokenCommit=new WritableStream({
+ write(chunk){accepted+=chunk.byteLength;},
+ close(){commits++;throw Error('downstream commit failure');}
+});
+const failedClose=await runWorker(source,'extract',{sink:brokenCommit});
+assert.match(failedClose.result.error,/downstream commit failure/);
+assert.equal(accepted,content.length);
+assert.equal(commits,1);
+
+console.log('Wasm ZIP resource contracts passed for oversized metadata, declared sizes, and downstream write and close errors');

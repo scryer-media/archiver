@@ -8,7 +8,7 @@ export function archiveStem(name:string){
  return stem
   .replace(/\.part\d+\.(rar|exe)$/,'')
   .replace(/\.(7z|zip|tar)\.\d{3}$/,'')
-  .replace(/\.(rar|r\d\d|\d{3}|zip|z\d\d|7z|tar|tgz|tar\.[a-z0-9]+|gz|zst|zstd|br|xz|bz2|bzip2|lzma|lz4|deflate|zlib|zz|exe)$/,'');
+  .replace(/\.(rar|r\d\d|\d{3}|zip|z\d\d|7z|tar|tgz|tar\.[a-z0-9]+|gz|gzip|zst|zstd|br|brotli|xz|bz2|bzip2|lzma|lz4|deflate|zlib|zz|exe)$/,'');
 }
 
 /** The archive one volume belongs to, case kept: movie.part01.rar and movie.r00 give movie.rar, movie.7z.001 gives movie.7z. */
