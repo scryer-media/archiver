@@ -258,7 +258,7 @@ function updateMemoryViews() {
   var b = getMemoryBuffer();
   HEAP8 = new Int8Array(b);
   HEAP16 = new Int16Array(b);
-  HEAPU8 = new Uint8Array(b);
+  Module["HEAPU8"] = HEAPU8 = new Uint8Array(b);
   HEAP32 = new Int32Array(b);
   HEAPU32 = new Uint32Array(b);
   HEAP64 = new BigInt64Array(b);
@@ -4152,23 +4152,36 @@ Module["WORKERFS"] = WORKERFS;
 // End JS library exports
 // end include: postlibrary.js
 // Imports from the Wasm binary.
-var _free, _malloc, _engine_free, _engine_heap_bytes, _engine_run, _main, _emscripten_stack_get_end, _emscripten_stack_get_base, ___trap, _emscripten_stack_init, __emscripten_stack_restore, __emscripten_stack_alloc, _emscripten_stack_get_current, ___set_stack_limits, memory, __indirect_function_table, wasmMemory;
+var _free, _malloc, _zip_download_begin, _zip_download_directory, _zip_download_end, _zip_download_error, _zip_download_finish, _zip_download_free, _zip_download_input, _zip_download_lookup, _zip_download_new, _zip_download_next, _zip_download_output, _zip_download_time, _zip_download_write, _engine_free, _engine_heap_bytes, _engine_run, _main, _emscripten_stack_get_end, _emscripten_stack_get_base, ___trap, _emscripten_stack_init, __emscripten_stack_restore, __emscripten_stack_alloc, _emscripten_stack_get_current, ___set_stack_limits, memory, __indirect_function_table, wasmMemory;
 
 function assignWasmExports(wasmExports) {
   _free = Module["_free"] = wasmExports["M"];
   _malloc = Module["_malloc"] = wasmExports["N"];
-  _engine_free = Module["_engine_free"] = wasmExports["O"];
-  _engine_heap_bytes = Module["_engine_heap_bytes"] = wasmExports["P"];
-  _engine_run = Module["_engine_run"] = wasmExports["Q"];
-  _main = Module["_main"] = wasmExports["R"];
-  _emscripten_stack_get_end = wasmExports["S"];
-  _emscripten_stack_get_base = wasmExports["T"];
-  ___trap = wasmExports["U"];
-  _emscripten_stack_init = wasmExports["V"];
-  __emscripten_stack_restore = wasmExports["W"];
-  __emscripten_stack_alloc = wasmExports["X"];
-  _emscripten_stack_get_current = wasmExports["Y"];
-  ___set_stack_limits = Module["___set_stack_limits"] = wasmExports["Z"];
+  _zip_download_begin = Module["_zip_download_begin"] = wasmExports["O"];
+  _zip_download_directory = Module["_zip_download_directory"] = wasmExports["P"];
+  _zip_download_end = Module["_zip_download_end"] = wasmExports["Q"];
+  _zip_download_error = Module["_zip_download_error"] = wasmExports["R"];
+  _zip_download_finish = Module["_zip_download_finish"] = wasmExports["S"];
+  _zip_download_free = Module["_zip_download_free"] = wasmExports["T"];
+  _zip_download_input = Module["_zip_download_input"] = wasmExports["U"];
+  _zip_download_lookup = Module["_zip_download_lookup"] = wasmExports["V"];
+  _zip_download_new = Module["_zip_download_new"] = wasmExports["W"];
+  _zip_download_next = Module["_zip_download_next"] = wasmExports["X"];
+  _zip_download_output = Module["_zip_download_output"] = wasmExports["Y"];
+  _zip_download_time = Module["_zip_download_time"] = wasmExports["Z"];
+  _zip_download_write = Module["_zip_download_write"] = wasmExports["_"];
+  _engine_free = Module["_engine_free"] = wasmExports["$"];
+  _engine_heap_bytes = Module["_engine_heap_bytes"] = wasmExports["aa"];
+  _engine_run = Module["_engine_run"] = wasmExports["ba"];
+  _main = Module["_main"] = wasmExports["ca"];
+  _emscripten_stack_get_end = wasmExports["da"];
+  _emscripten_stack_get_base = wasmExports["ea"];
+  ___trap = wasmExports["fa"];
+  _emscripten_stack_init = wasmExports["ga"];
+  __emscripten_stack_restore = wasmExports["ha"];
+  __emscripten_stack_alloc = wasmExports["ia"];
+  _emscripten_stack_get_current = wasmExports["ja"];
+  ___set_stack_limits = Module["___set_stack_limits"] = wasmExports["ka"];
   memory = wasmMemory = wasmExports["K"];
   __indirect_function_table = wasmExports["__indirect_function_table"];
 }

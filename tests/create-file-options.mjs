@@ -3,7 +3,7 @@ import {mkdtemp,writeFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {creationPlans} from '../engine/create-plan.ts';
-import {runFallbackWorker} from './lib/zip-worker-harness.mjs';
+import {runWorker} from './lib/zip-worker-harness.mjs';
 import {ZipReader,BlobReader,BlobWriter} from '@zip.js/zip.js';
 const files=[new File(['already-compressed-fixture'],'media.bin'),new File(['text content '.repeat(100)],'text.txt')];
 const names=files.map(file=>file.name);
@@ -29,7 +29,7 @@ assert.throws(()=>creationPlans(names,{format:'7z',filter:'x86',fileOptions:[{na
 const changed=creationPlans(names,{format:'7z',codec:'lzma2',level:5,dictionarySize:65536,filter:'delta',deltaDistance:4,fileOptions:[{name:names[0],codec:'copy',filter:'none'}]});
 assert.equal(changed[0].level,undefined);assert.equal(changed[0].dictionarySize,undefined);assert.equal(changed[0].deltaDistance,undefined);
 for(const password of [undefined,'fixture-password']){
- const created=await runFallbackWorker(files[0],'create',{files,names,format:'zip',password,creation:options});
+ const created=await runWorker(files[0],'create',{files,names,format:'zip',password,creation:options});
  assert.equal(created.result.error,undefined);assert.equal(created.result.files.length,1);
  const archive=created.result.files[0].blob,reader=new ZipReader(new BlobReader(archive),{password});
  try{
@@ -44,6 +44,6 @@ with zipfile.ZipFile(sys.argv[1]) as z:
  assert z.read('media.bin')==b'already-compressed-fixture'
  assert z.read('text.txt')==b'text content '*100`,path]);}
 }
-const invalid=await runFallbackWorker(files[0],'create',{files,names,format:'zip',creation:{fileOptions:[{name:'not-selected',codec:'copy'}]}});
+const invalid=await runWorker(files[0],'create',{files,names,format:'zip',creation:{fileOptions:[{name:'not-selected',codec:'copy'}]}});
 assert.match(invalid.result.error,/selected/);assert.equal(invalid.closed,false);assert.equal(invalid.bytes,0);
 console.log('Per-file plans, ZIP Store/Deflate, AES policy, independent Python decoding and invalid-plan refusals passed');

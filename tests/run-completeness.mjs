@@ -7,7 +7,7 @@ if(!args.includes('--execute')){console.log('NOT_RUN: --execute required');proce
 const out=resolve(get('--output-dir','/private/tmp/archive-completeness-browser'));await mkdir(out);let page;
 async function browserChecks(){
  const{ArchiveEngine}=await import('/src/tool-engine.ts');
- const transformed=await(await fetch('/src/zip-security.ts')).text(),dependency=transformed.match(/from\s*[\"']([^\"']*(?:zip__js|zip\.js)[^\"']*)/);if(!dependency)throw Error('Vite ZIP dependency URL missing');const{ZipWriter,BlobWriter,TextReader}=await import(dependency[1]);
+ const{ZipWriter,BlobWriter,TextReader}=await import('/tests/lib/zip-reference.mjs');
  const engine=new ArchiveEngine(),check=(v,m)=>{if(!v)throw Error(m);},results=[];
  const test=async(id,fn)=>{try{await fn();results.push({id,status:'PASS'});}catch(e){results.push({id,status:'FAIL',error:String(e)});}finally{await engine.dispose();}};
  const bytes=new TextEncoder(),record=(k,v)=>{const payload=k+'='+v+'\n';let n=bytes.encode(payload).length+2;while(n!==String(n).length+1+bytes.encode(payload).length)n=String(n).length+1+bytes.encode(payload).length;return n+' '+payload;};

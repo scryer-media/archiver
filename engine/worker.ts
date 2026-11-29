@@ -44,22 +44,23 @@ self.onmessage = async ({ data }) => {
     if(op==='extract'){
       const candidate=files[Math.max(0,names.findIndex(name=>/(\.001|\.part0*1\.rar)$/i.test(name)))];
       const signature=new Uint8Array(await candidate.slice(0,8).arrayBuffer());
-      const archive=(signature[0]===0x37&&signature[1]===0x7a&&signature[2]===0xbc)||(signature[0]===0x52&&signature[1]===0x61&&signature[2]===0x72&&signature[3]===0x21);
+      const archive=options.format==='zip'||(signature[0]===0x37&&signature[1]===0x7a&&signature[2]===0xbc)||(signature[0]===0x52&&signature[1]===0x61&&signature[2]===0x72&&signature[3]===0x21);
       if(archive){
         self.postMessage({progress:{phase:'metadata',message:'Reading archive member sizes'}});
         const {only:_only,...listOptions}=options;
         const metadata=runEngine({...listOptions,op:'list',paths:names.map(name=>'/input/'+name),password:password??'',maxOutput:Number.MAX_SAFE_INTEGER});
         if(metadata.error)throw new Error(metadata.error);
-        members=metadata.entries&&selectEntries(metadata.entries,options.only).filter((entry:any)=>!entry.isDirectory);
-        const totalBytes=members?.reduce((sum:number,entry:any)=>sum+entry.size,0);
-        if(Array.isArray(members)&&members.every((entry:any)=>Number.isSafeInteger(entry.size)&&entry.size>=0)&&Number.isSafeInteger(totalBytes))totals={totalBytes,totalFiles:members.length};
+        members=metadata.entries&&selectEntries(metadata.entries,options.only);
+        const filesToWrite=members?.filter(entry=>!entry.isDirectory);
+        const totalBytes=filesToWrite?.reduce((sum,entry)=>sum+entry.size,0);
+        if(filesToWrite&&filesToWrite.every(entry=>Number.isSafeInteger(entry.size)&&entry.size>=0)&&Number.isSafeInteger(totalBytes))totals={totalBytes,totalFiles:filesToWrite.length};
       }
     }
     if(options.downloadBridge&&options.outputDirectory)throw new Error('Choose one output destination');
     if (options.downloadBridge) {
       if(op==='extract'&&totals&&totals.totalFiles!==1&&!options.zipDownload)throw new Error('Streamed download extraction requires exactly one file');
       direct=DirectOutput.downloadBridge(module,options.downloadBridge,totals);
-      if(options.zipDownload)for(const entry of members??[])if(Number.isFinite(entry.metadata?.modifiedTime))direct.setTime(entry.name,entry.metadata.modifiedTime);
+      if(options.zipDownload)for(const entry of members??[])if(Number.isFinite(entry.metadata?.modifiedTime))direct.setTime(entry.name.replace(/\/$/,''),entry.metadata.modifiedTime);
       direct.mount('/out');module.FS.mkdir('/out/.work');
     }
     if (options.outputDirectory) {
@@ -93,8 +94,9 @@ self.onmessage = async ({ data }) => {
     // A result computed over an unreadable input would read it as missing or damaged data.
     if(inputFailure)throw new Error(inputFailure);
     if(result.error){
-      const budgetLimited=request.maxOutput===budget.remaining;
-      if(budgetLimited&&/^(Archive (regular members|link copies) exceed output limit|[^\n]*output quota[^\n]*)$/i.test(result.error))throw budget.exceeded();
+      const quotaError=/^(Archive (regular members|link copies) exceed output limit|[^\n]*output quota[^\n]*)$/i.test(result.error)
+        || (op==='create'&&options.format==='zip'&&result.error.includes('Archive output exceeds its declared size or quota'));
+      if(request.maxOutput===budget.remaining&&quotaError)throw budget.exceeded();
       throw new Error(result.error);
     }
     if (Array.isArray(result.entries)) result.metadata = result.entries;
@@ -115,7 +117,8 @@ self.onmessage = async ({ data }) => {
         if (module.FS.isDir(mode)) { if(!published.directories||published.directories.has(prefix+name))directories.push(prefix + name); walkDirectories(child, prefix + name + '/'); }
       }
     };
-    walkDirectories('/out', '');
+    // A selected ZIP file carries its parent path in its name.
+    if (!(options.format === 'zip' && options.only)) walkDirectories('/out', '');
     let outputs: { name: string; blob: Blob }[] = [];
     if (volume) outputs = await volume.outputs('/out',published.files);
     else {
@@ -136,7 +139,7 @@ self.onmessage = async ({ data }) => {
   } catch (error) {
     try { direct?.close(); } catch {}
     try { volume?.close(); } catch {}
-    self.postMessage({ writeBudgetUsed:budget?.used??0, outputLimited:!budget?.gate?.stopped&&!!budget?.failure, expansionStopped:!!budget?.gate?.stopped, error: budget?.gate?.stopped?.message??budget?.failure?.message??inputFailure??(error instanceof Error ? error.message : String(error)) });
+    self.postMessage({ writeBudgetUsed:budget?.used??0, outputLimited:!budget?.gate?.stopped&&!!budget?.failure, expansionStopped:!!budget?.gate?.stopped, error: budget?.gate?.stopped?.message??budget?.failure?.message??inputFailure??direct?.error?.message??(error instanceof Error ? error.message : String(error)) });
   }
 };
 export {};

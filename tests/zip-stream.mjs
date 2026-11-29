@@ -4,20 +4,39 @@ import {mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync,statSync} from 
 import {tmpdir,platform} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {ZipStream,crc32} from '../engine/zip-stream.ts';
+import {ZipStream} from '../engine/zip-stream.ts';
+import createModule from '../public/engine/archive-engine.js';
 
-assert.equal(crc32(new TextEncoder().encode('123456789')),0xcbf43926);
-assert.equal(crc32(new TextEncoder().encode('6789'),crc32(new TextEncoder().encode('12345'))),0xcbf43926,'CRC continues across chunks');
+const wasmBinary=readFileSync(new URL('../public/engine/archive_engine.wasm',import.meta.url));
+const load=()=>createModule({wasmBinary,print(){},printErr(){}});
+const now=Date.UTC(2024,5,1,12,0,0);
+const pack=async build=>{const chunks=[];const zip=await ZipStream.create(async bytes=>{chunks.push(bytes);},now,load);await build(zip);await zip.finish();return Buffer.concat(chunks);};
 
-const pack=async build=>{const chunks=[];const zip=new ZipStream(async bytes=>{chunks.push(bytes.slice());},Date.UTC(2024,5,1,12,0,0));await build(zip);await zip.finish();return Buffer.concat(chunks);};
+{
+ const chunks=[];
+ let resume;
+ const gate=new Promise(resolve=>{resume=resolve;});
+ const zip=await ZipStream.create(async bytes=>{chunks.push(bytes);if(chunks.length===3)await gate;},now,load);
+ await zip.directory('first');
+ await zip.directory('second');
+ const acknowledged=zip.bytesWritten;
+ const finish=zip.finish();
+ await Promise.resolve();
+ assert.equal(chunks.length,3,'Only one central-directory chunk is pending while the sink is blocked');
+ assert.equal(zip.bytesWritten,acknowledged);
+ resume();
+ await finish;
+ assert.equal(chunks.length,5);
+ assert.equal(zip.bytesWritten,Buffer.concat(chunks).length);
+}
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const big=new Uint8Array(3*1024*1024+17);for(let i=0;i<big.length;i++)big[i]=(i*2654435761>>>13)&255;
 const hello=new TextEncoder().encode('hello zip\n'),unicode=new TextEncoder().encode('ünïcødé');
 const modified=new Date(2020,0,2,3,4,6).getTime();
 const archive=await pack(async zip=>{
  await zip.directory('a');await zip.directory('a/b');
- zip.setTime('a/b/hello.txt',modified);
  await zip.begin('a/b/hello.txt');await zip.write(hello);
+ zip.setTime('a/b/hello.txt',modified);
  await zip.directory('later');
  await zip.begin('empty.bin');
  await zip.begin('ünï/çødé.txt');await zip.write(unicode);

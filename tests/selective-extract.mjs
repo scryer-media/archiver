@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 import {ZipWriter,BlobWriter,TextReader,configure} from '@zip.js/zip.js';
-import {runFallbackWorker} from './lib/zip-worker-harness.mjs';
+import {runWorker} from './lib/zip-worker-harness.mjs';
 configure({useWebWorkers:false});
 // Selective extraction (`only`) writes just the named entries, with their normal bytes,
 // and refuses a name that is missing, a directory or a link.
@@ -61,13 +61,13 @@ for(const [fixture,name] of [['rar5_multifile_lz.rar','second.txt'],['rar4_lz_so
  const writer=new ZipWriter(new BlobWriter());await writer.add('sub/',undefined,{directory:true});
  for(const [name,text] of Object.entries(files))await writer.add(name,new TextReader(text));
  const zip=new File([await writer.close()],'check.zip');
- const full=await runFallbackWorker(zip,'extract',{captureDownload:false});assert.equal(full.result.error,undefined,full.result.error);assert.equal(full.result.files.length,3);
- const one=await runFallbackWorker(zip,'extract',{captureDownload:false,extraction:{only:['sub/c.txt']}});assert.equal(one.result.error,undefined,one.result.error);
+ const full=await runWorker(zip,'extract',{captureDownload:false});assert.equal(full.result.error,undefined,full.result.error);assert.equal(full.result.files.length,3);
+ const one=await runWorker(zip,'extract',{captureDownload:false,extraction:{only:['sub/c.txt']}});assert.equal(one.result.error,undefined,one.result.error);
  assert.deepEqual(Array.from(one.result.files,file=>file.name),['sub/c.txt']);assert.equal(await one.result.files[0].blob.text(),files['sub/c.txt']);assert.equal(one.result.directories.length,0);
- for(const [name,reason] of [['nope.txt',/not in the archive/],['sub/',/is a directory/]]){const refused=await runFallbackWorker(zip,'extract',{captureDownload:false,extraction:{only:[name]}});assert.match(refused.result.error??'',reason);}
- const download=await runFallbackWorker(zip,'extract',{extraction:{only:['b.txt']}});assert.equal(download.result.error,undefined,download.result.error);assert.equal(new TextDecoder().decode(Buffer.concat(download.chunks)),files['b.txt']);
+ for(const [name,reason] of [['nope.txt',/not in the archive/],['sub/',/is a directory/]]){const refused=await runWorker(zip,'extract',{captureDownload:false,extraction:{only:[name]}});assert.match(refused.result.error??'',reason);}
+ const download=await runWorker(zip,'extract',{extraction:{only:['b.txt']}});assert.equal(download.result.error,undefined,download.result.error);assert.equal(new TextDecoder().decode(Buffer.concat(download.chunks)),files['b.txt']);
  const linked=new ZipWriter(new BlobWriter());await linked.add('copy',new TextReader('payload'),{unixMode:0o120777,compressionMethod:0});await linked.add('payload',new TextReader('abc'));
- const link=await runFallbackWorker(new File([await linked.close()],'links.zip'),'extract',{captureDownload:false,extraction:{links:'copy-safe',only:['copy']}});assert.match(link.result.error??'',/is a link/);
+ const link=await runWorker(new File([await linked.close()],'links.zip'),'extract',{captureDownload:false,extraction:{links:'copy-safe',only:['copy']}});assert.match(link.result.error??'',/is a link/);
  pass++;
 }
 console.log(JSON.stringify({pass,fail:0,scope:'Selective extraction of one entry from synthetic 7z, TAR, gzip and ZIP archives and RAR fixtures'}));

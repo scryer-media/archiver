@@ -45,6 +45,8 @@ The archive engine is Rust compiled to WebAssembly. A prebuilt copy is committed
 sh engine/build.sh
 ```
 
+The engine uses the Rust `zip` crate to read archives and create Store, Deflate, and AES-256 ZIPs. Download bundles use a streaming Rust ZIP64 writer that can wait for the browser between directory records. The tests use zip.js to check interoperability.
+
 All Rust dependencies are pinned to exact crates.io versions in `engine/Cargo.toml`.
 
 ## Issues
