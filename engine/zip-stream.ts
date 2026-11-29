@@ -43,7 +43,7 @@ function timestamp(ms: number) {
     dos = (day << 16) | time;
   }
   const seconds = Math.floor(ms / 1000);
-  return { dos, unixSeconds: seconds >= 0 && seconds <= 0xffffffff ? seconds : -1 };
+  return { dos, unixSeconds: seconds };
 }
 
 const INPUT_CHUNK = 1024 * 1024;

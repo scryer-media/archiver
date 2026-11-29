@@ -639,7 +639,7 @@ fn metadata(
 ) -> Value {
     let mut times = extra_times(central, false);
     let local_times = extra_times(local, true);
-    times[0] = times[0].or_else(|| dos.map(dos_time));
+    times[0] = times[0].or(local_times[0]).or_else(|| dos.map(dos_time));
     times[1] = times[1].or(local_times[1]);
     times[2] = times[2].or(local_times[2]);
     let mut values = Map::new();
@@ -652,7 +652,7 @@ fn metadata(
         }
     }
     let mode = attributes >> 16;
-    if mode & 0o40755 != 0 {
+    if mode != 0 {
         values.insert("unixMode".into(), json!(mode));
     }
     values.insert("windowsAttributes".into(), json!(attributes & 0xff));
@@ -679,7 +679,7 @@ fn extra_times(fields: &Extras<'_>, local: bool) -> [Option<i64>; 3] {
         }
     }
     if let Some(extra) = fields.timestamps.filter(|extra| !extra.is_empty()) {
-        let flags = if local { extra[0] } else { 1 };
+        let flags = if local { extra[0] } else { extra[0] & 1 };
         let mut at = 1;
         for (index, time) in times.iter_mut().enumerate() {
             if flags & (1 << index) != 0 && at + 4 <= extra.len() {
@@ -1190,4 +1190,41 @@ pub(crate) fn run(request: &Request) -> Result<Value, String> {
         })
         .collect();
     Ok(json!({"entries":entries}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_modification_time_precedes_dos_fallback() {
+        let stamp = [1, 1, 0, 0, 0];
+        let local = Extras {
+            timestamps: Some(&stamp),
+            ..Extras::default()
+        };
+        let result = metadata(
+            Some(zip::DateTime::default()),
+            0,
+            &Extras::default(),
+            &local,
+        );
+        assert_eq!(result["modifiedTime"], 1000);
+    }
+
+    #[test]
+    fn central_timestamp_flags_do_not_invent_modification_time() {
+        let stamp = [2, 1, 0, 0, 0];
+        let central = Extras {
+            timestamps: Some(&stamp),
+            ..Extras::default()
+        };
+        assert_eq!(extra_times(&central, false), [None; 3]);
+    }
+
+    #[test]
+    fn reports_write_only_unix_permissions() {
+        let result = metadata(None, 0o200 << 16, &Extras::default(), &Extras::default());
+        assert_eq!(result["unixMode"], 0o200);
+    }
 }

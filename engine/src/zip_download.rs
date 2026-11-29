@@ -27,7 +27,11 @@ impl Timestamp {
     fn new(dos: u32, unix_seconds: f64) -> Self {
         Self {
             dos,
-            unix: u32::try_from(unix_seconds as i64).ok(),
+            unix: unix_seconds
+                .is_finite()
+                .then(|| i32::try_from(unix_seconds as i64).ok())
+                .flatten()
+                .map(|seconds| seconds as u32),
         }
     }
 }
@@ -544,6 +548,17 @@ mod tests {
         dos: (0x5022 << 16) | 0x1883,
         unix: Some(1_577_934_246),
     };
+
+    #[test]
+    fn extended_timestamp_uses_signed_unix_seconds() {
+        assert_eq!(Timestamp::new(0, -1.0).unix, Some(u32::MAX));
+        assert_eq!(
+            Timestamp::new(0, i32::MAX as f64).unix,
+            Some(i32::MAX as u32)
+        );
+        assert_eq!(Timestamp::new(0, i32::MAX as f64 + 1.0).unix, None);
+        assert_eq!(Timestamp::new(0, f64::NAN).unix, None);
+    }
 
     #[test]
     fn checksum_continues_across_chunks() {

@@ -7,6 +7,7 @@ import { createDestination, removeDestination, type DestinationJob } from '../en
 import { acquireStorageLease, removeStorage, type StorageLease } from '../engine/storage';
 import { selectEntries } from '../engine/selection';
 import { recoverySetName } from './archive-groups';
+import { compressedTar, streamFormatFor } from './delivery';
 /** The ZIP download's name: the archive's name without its archive extensions, such as `photos.part01.rar` → `photos.zip`. */
 export function zipDownloadName(files:File[]):string{
   const first=[...files].map(file=>file.name).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))[0]??'';
@@ -71,7 +72,7 @@ export class ArchiveEngine {
   inspect(files: File[], password?: string, format?: string, options:ExtractionOptions={}) {
     return this.exclusive(async () => {
       if(this.isTarStream(files))return {complete:true,files:[],streamable:false,totalBytes:undefined as number|undefined};
-      if(files.length===1&&(/\.(gz|zst|zstd|br|xz|bz2|bzip2|lzma|lz4|deflate|zlib)$/i.test(files[0].name)||!!format&&['gz','zstd','br','xz','bz2','lzma','lz4','deflate','zlib'].includes(format)))return {complete:true,files:[],streamable:true,totalBytes:undefined as number|undefined};
+      if(this.rawStream(files,format))return {complete:true,files:[],streamable:true,totalBytes:undefined as number|undefined};
       const listed=(await this.listInternal(files,password,format,options)).entries,members=listed&&selectEntries(listed,options.only).filter(entry=>!entry.isDirectory);
       const total=members?.reduce((sum,entry)=>sum+entry.size,0);
       return {complete:true,files:[],streamable:members?.length===1&&(!members[0].isLink||options.links==='copy-safe'),totalBytes:members?.every(entry=>Number.isSafeInteger(entry.size)&&entry.size>=0)&&Number.isSafeInteger(total)?total:undefined};
@@ -162,7 +163,7 @@ export class ArchiveEngine {
     finally{job.release();this.downloads=this.downloads.filter(item=>item!==job);}
   }
   /** A lone compressed stream (not a TAR): it decodes to one file, so it never needs a ZIP. */
-  private rawStream(files:File[],format?:string){return files.length===1&&!this.isTarStream(files)&&(/\.(gz|zst|zstd|br|xz|bz2|bzip2|lzma|lz4|deflate|zlib)$/i.test(files[0].name)||!!format&&['gz','zstd','br','xz','bz2','lzma','lz4','deflate','zlib'].includes(format));}
+  private rawStream(files:File[],format?:string){return files.length===1&&!compressedTar(files[0].name)&&!!streamFormatFor(files[0].name,format);}
   private checkEpoch(epoch: number): void { if (epoch !== this.cancellationEpoch) throw new Error('Operation cancelled'); }
   private async zipOrTar(files: File[]): Promise<'zip' | 'tar' | undefined> {
     if (files.length !== 1) return;
@@ -175,7 +176,9 @@ export class ArchiveEngine {
   }
   /** ISO 9660 and UDF disc images, read by the engine's lamfold reader. */
   private isDiscImage(files: File[], format?: string) { return format==='iso'||!format&&files.length===1&&/\.iso$/i.test(files[0].name); }
-  private isTarStream(files: File[]) { return files.length === 1 && /(?:\.tar\.(gz|zst|zstd|br|xz|bz2|bzip2|lzma|lz4|deflate|zlib)|\.tgz)$/i.test(files[0].name); }
+  private isTarStream(files: File[]) {
+    return files.length === 1 && compressedTar(files[0].name);
+  }
   private async decodeTar(file: File, password?: string, format?: string, epoch = this.cancellationEpoch): Promise<File> {
     this.checkEpoch(epoch);
     if (this.decodedTar?.input === file) return this.decodedTar.file;
@@ -209,8 +212,8 @@ export class ArchiveEngine {
       }
       const decoded = await this.decodeTar(files[0], password, format, epoch); this.checkEpoch(epoch); this.stage='extract-tar';return this.native.extract([decoded],undefined,'tar',undefined,downloadStream,options);
     }
-    const streamFormat=format||files[0]?.name.toLowerCase().match(/\.(gz|zstd|zst|br|deflate|zlib|xz|bz2|bzip2|lzma|lz4)$/)?.[1];
-    if(files.length===1&&streamFormat&&['gz','gzip','zstd','zst','br','brotli','deflate','zlib','xz','bz2','bzip2','lzma','lz4'].includes(streamFormat)){
+    const streamFormat=files.length===1 ? streamFormatFor(files[0].name,format) : undefined;
+    if(streamFormat){
       if(password&&options.streamBackend==='native')throw Error('Browser stream decompression does not support passwords');
       const direct=!!outputDirectory||!!downloadStream;
       if(!password&&chooseNativeStream(streamFormat,'decompress',options,direct)){

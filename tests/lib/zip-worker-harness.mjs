@@ -48,13 +48,13 @@ async function runZipWorker(file,op,options){
   const compiled=await source(resolve(root,'engine/direct-output.worker.ts'));
   vm.runInNewContext(compiled,{exports:{},self,require(name){
    if(name==='./destination')return destination;
-   if(name==='./zip-stream')return {}; // This harness exercises plain output.
+   if(name==='./zip-stream')return {ZipStream:options.zipStream};
    throw Error(name);
   },setInterval,clearInterval,setTimeout,clearTimeout,Int32Array,Uint8Array,SharedArrayBuffer,Atomics,TextEncoder,performance});
-  await self.onmessage({data:{init:true,directory:options.outputDirectory,download:options.outputDirectory?undefined:{getWriter(){return sinkWriter=sink.getWriter();}},commandPort:port,shared}});
+  await self.onmessage({data:{init:true,zip:!!options.zipStream,directory:options.outputDirectory,download:options.outputDirectory?undefined:{getWriter(){return sinkWriter=sink.getWriter();}},commandPort:port,shared}});
  }
  const request={op,names:options.names,password:options.password,options:{
-  format:'zip',...options.creation,...options.extraction,directories:options.directories,
+  format:options.format??'zip',zipDownload:!!options.zipStream,...options.creation,...options.extraction,directories:options.directories,
   outputLimitBytes:options.outputLimitBytes,downloadBridge:bridge
  }};
  await compileWorker(resolve(root,'engine/worker.ts'));

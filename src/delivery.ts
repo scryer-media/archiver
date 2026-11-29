@@ -4,8 +4,12 @@ export interface DeliveryContext {mode:'extract'|'create';choice:DeliveryChoice;
 export interface DeliveryDecision {stream:boolean;blocked:boolean;reason:string;eligible:boolean;requiresInspection?:boolean;/** Stream every extracted file as one ZIP download. */zip?:boolean}
 export const LARGE_DELIVERY_BYTES=128*1024*1024;
 const nativeStreams=new Set(['gz','gzip','bz2','bzip2','xz','lzma','zstd','zst','br','brotli','lz4','deflate','zlib']);
-export const compressedTar=(name:string)=>/(?:\.tar\.(?:gz|bz2|bzip2|xz|lzma|zst|zstd|br|lz4|deflate|zlib)|\.tgz)$/i.test(name);
-export const intrinsicRawStream=(names:string[],hint?:string)=>names.length===1&&!compressedTar(names[0])&&(!!hint&&nativeStreams.has(hint)||/\.(?:gz|bz2|bzip2|xz|lzma|zst|zstd|br|lz4|deflate|zlib)$/i.test(names[0]));
+export function streamFormatFor(name:string, hint?:string) {
+ const codec=hint || name.toLowerCase().match(/\.([^.]+)$/)?.[1];
+ return codec && nativeStreams.has(codec) ? codec : undefined;
+}
+export const compressedTar=(name:string)=>/\.tgz$/i.test(name)||(/\.tar\.[^.]+$/i.test(name)&&!!streamFormatFor(name));
+export const intrinsicRawStream=(names:string[],hint?:string)=>names.length===1&&!compressedTar(names[0])&&!!streamFormatFor(names[0],hint);
 /** Delivery policy never replaces an explicitly requested stream with staged output. */
 export function chooseDelivery(context:DeliveryContext):DeliveryDecision{
  const result=(eligible:boolean,reason:string,large=false):DeliveryDecision=>{

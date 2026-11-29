@@ -1,3 +1,4 @@
+import * as delivery from '../src/delivery.ts';
 import * as outputBudget from '../engine/output-budget.ts';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -24,7 +25,7 @@ try{
 }finally{globalThis.DecompressionStream=original;}
 let cancelled=false;const pending={stream:()=>new ReadableStream({pull(){return new Promise(()=>{});},cancel(){cancelled=true;}})};const reader=native.browserStream(pending,'gz','compress',()=>{}).getReader();await reader.cancel();await new Promise(resolve=>setImmediate(resolve));assert.equal(cancelled,true);
 const source=ts.transpileModule((await readFile(new URL('../src/tool-engine.ts',import.meta.url),'utf8')).replaceAll('import.meta.url',JSON.stringify('https://local.test/module.js')),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-const context=vm.createContext({CompressionStream,DecompressionStream,File,Blob,Uint8Array,Error,Promise,Map,Set,URL,Worker:class{terminate(){}postMessage(){Promise.resolve().then(()=>this.onerror({message:''}));}}});const exports={};vm.runInContext('(function(exports,require){'+source+'})',context) (exports,name=>name.includes('output-budget')?outputBudget:name.includes('native-stream')?native:name.includes('create-plan')?plans:name.includes('client')?{ArchiveEngine:class{}}:name.includes('storage')?{acquireStorageLease:async()=>({name:'fixture',release(){}}),removeStorage:async()=>true}:{});
+const context=vm.createContext({CompressionStream,DecompressionStream,File,Blob,Uint8Array,Error,Promise,Map,Set,URL,Worker:class{terminate(){}postMessage(){Promise.resolve().then(()=>this.onerror({message:''}));}}});const exports={};vm.runInContext('(function(exports,require){'+source+'})',context) (exports,name=>name==='./delivery'?delivery:name.includes('output-budget')?outputBudget:name.includes('native-stream')?native:name.includes('create-plan')?plans:name.includes('client')?{ArchiveEngine:class{}}:name.includes('storage')?{acquireStorageLease:async()=>({name:'fixture',release(){}}),removeStorage:async()=>true}:{});
 function app(){const value=new exports.ArchiveEngine(),calls=[];value.native={create:async()=>{calls.push('wasm-create');return{files:[]}},extract:async()=>{calls.push('wasm-extract');return{files:[]}}};value.fallback=async(op,files,password,format)=>{calls.push('browser-'+op+':'+format);return{files:[]}};return{value,calls};}
 const file=new File(['payload'],'payload.bin');
 {const {value,calls}=app();await value.createInternal([file],{format:'gz'});assert.deepEqual(calls,['browser-create:gz']);}

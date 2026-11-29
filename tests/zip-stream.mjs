@@ -6,11 +6,55 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {ZipStream} from '../engine/zip-stream.ts';
 import createModule from '../public/engine/archive-engine.js';
+import {runWorker} from './lib/zip-worker-harness.mjs';
+import {ZipReader,Uint8ArrayReader,TextWriter} from '@zip.js/zip.js';
 
 const wasmBinary=readFileSync(new URL('../public/engine/archive_engine.wasm',import.meta.url));
 const load=()=>createModule({wasmBinary,print(){},printErr(){}});
 const now=Date.UTC(2024,5,1,12,0,0);
 const pack=async build=>{const chunks=[];const zip=await ZipStream.create(async bytes=>{chunks.push(bytes);},now,load);await build(zip);await zip.finish();return Buffer.concat(chunks);};
+
+{
+ const mtime=Date.UTC(2006,7,11,12);
+ const file=new File(['from TAR'],'note.txt',{lastModified:mtime});
+ const packed=await runWorker(file,'create',{format:'tar'});
+ assert.equal(packed.result.error,undefined);
+ const tar=new File([packed.result.files[0].blob],'archive.tar');
+ const downloaded=await runWorker(tar,'extract',{format:'tar',zipStream:{create:sink=>ZipStream.create(sink,now,load)}});
+ assert.equal(downloaded.result.error,undefined);
+ const reader=new ZipReader(new Uint8ArrayReader(Buffer.concat(downloaded.chunks)),{useWebWorkers:false});
+ try{
+  const [entry]=await reader.getEntries();
+  assert.equal(entry.lastModDate.getTime(),mtime);
+  assert.equal(await entry.getData(new TextWriter()),'from TAR');
+ }finally{await reader.close();}
+}
+
+{
+ const dates=await pack(async zip=>{
+  await zip.begin('before');zip.setTime('before',-1000);
+  await zip.begin('after');zip.setTime('after',new Date(2040,0,2,3,4,6).getTime());
+ });
+ const result=spawnSync('python3',['-I','-c',`
+import zipfile,struct,io,sys
+z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
+def timestamps(info):
+    extra=info.extra
+    found=[]
+    while extra:
+        kind,length=struct.unpack_from('<HH',extra)
+        body,extra=extra[4:4+length],extra[4+length:]
+        if kind==0x5455:
+            assert body[0]&1
+            found.append(struct.unpack_from('<i',body,1)[0])
+    return found
+assert timestamps(z.getinfo('before'))==[-1]
+assert timestamps(z.getinfo('after'))==[]
+assert z.getinfo('after').date_time==(2040,1,2,3,4,6)
+assert z.testzip() is None
+`],{input:dates,encoding:'utf8'});
+ assert.equal(result.status,0,result.stderr);
+}
 
 {
  const chunks=[];

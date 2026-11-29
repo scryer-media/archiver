@@ -1,6 +1,6 @@
 import {WriteBudget,ExpansionGate,outputLimit,installWriteBudget} from './output-budget';
 import { preserveFileMetadata } from '../src/archive-metadata';
-import type { EntryMetadata } from './client';
+import type { ArchiveEntry, EntryMetadata } from './client';
 import { publicationPolicy } from './publication';
 import { installIoProgress } from './io-progress';
 import { mountInputs, protectMemoryDirectories } from './input';
@@ -8,6 +8,12 @@ import { DiskVolume } from './opfs';
 import { DirectOutput } from './direct-output';
 import { selectEntries } from './selection';
 const MEMORY_LIMIT = 128 * 1024 * 1024;
+function setZipMemberTimes(output: DirectOutput, entries: ArchiveEntry[]) {
+  for (const entry of entries) {
+    const time = entry.metadata?.modifiedTime;
+    if (typeof time === 'number' && Number.isFinite(time)) output.setTime(entry.name.replace(/\/$/, ''), time);
+  }
+}
 self.onmessage = async ({ data }) => {
   let budget:WriteBudget|undefined;
   let volume: DiskVolume | undefined;
@@ -60,7 +66,7 @@ self.onmessage = async ({ data }) => {
     if (options.downloadBridge) {
       if(op==='extract'&&totals&&totals.totalFiles!==1&&!options.zipDownload)throw new Error('Streamed download extraction requires exactly one file');
       direct=DirectOutput.downloadBridge(module,options.downloadBridge,totals);
-      if(options.zipDownload)for(const entry of members??[])if(Number.isFinite(entry.metadata?.modifiedTime))direct.setTime(entry.name.replace(/\/$/,''),entry.metadata.modifiedTime);
+      if(options.zipDownload && members)setZipMemberTimes(direct,members);
       direct.mount('/out');module.FS.mkdir('/out/.work');
     }
     if (options.outputDirectory) {
@@ -101,6 +107,10 @@ self.onmessage = async ({ data }) => {
     }
     if (Array.isArray(result.entries)) result.metadata = result.entries;
     if (direct) {
+      if(options.zipDownload && !members && Array.isArray(result.entries)){
+        // Formats such as TAR return member times after streaming the payloads.
+        setZipMemberTimes(direct,selectEntries<ArchiveEntry>(result.entries,options.only));
+      }
       direct.finish(); direct.close(); volume?.close();
       self.postMessage({ ...result, writeBudgetUsed:budget.used, files: [], ...(options.downloadBridge?{downloadSent:true,sentBytes:direct.writtenBytes}:{savedFiles:direct.count}), metrics: { inputReads, diskBacked: !options.downloadBridge, streamed: !!options.downloadBridge, writtenBytes: direct.writtenBytes, wasmMemoryBytes: module.ccall('engine_heap_bytes', 'number', [], []) } });
       return;

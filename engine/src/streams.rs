@@ -55,7 +55,8 @@ pub fn detect(r: &Request) -> Result<Option<&'static str>, String> {
     }
     let lower = first.to_lowercase();
     for suffix in [
-        "zst", "zstd", "br", "xz", "bz2", "bzip2", "lzma", "lz4", "deflate", "zlib", "gz", "gzip",
+        "zst", "zstd", "br", "brotli", "xz", "bz2", "bzip2", "lzma", "lz4", "deflate", "zlib",
+        "gz", "gzip",
     ] {
         if lower.ends_with(&format!(".{suffix}")) {
             return Ok(canonical(suffix));
@@ -383,7 +384,7 @@ fn output_name(path: &str, format: &str, compress: bool) -> Result<String, Strin
     }
     let suffixes = match format {
         "zstd" => vec![".zstd", ".zst"],
-        "br" => vec![".br"],
+        "br" => vec![".brotli", ".br"],
         "bz2" => vec![".bzip2", ".bz2"],
         "gz" => vec![".gzip", ".gz"],
         other => vec![match other {
@@ -470,6 +471,21 @@ mod tests {
     }
     fn request() -> Request {
         serde_json::from_value(json!({"op":"extract", "paths":[]})).unwrap()
+    }
+    #[test]
+    fn brotli_suffix_alias_detects_and_restores_the_filename() {
+        let directory = Temporary::new();
+        for name in ["payload.brotli", "payload.BROTLI", "archive.tar.brotli"] {
+            let path = directory.0.join(name);
+            std::fs::write(&path, []).unwrap();
+            let mut request = request();
+            request.paths = vec![path.to_str().unwrap().to_owned()];
+            assert_eq!(detect(&request).unwrap(), Some("br"));
+            assert_eq!(
+                output_name(&request.paths[0], "br", false).unwrap(),
+                name[..name.len() - ".brotli".len()]
+            );
+        }
     }
     #[test]
     fn every_stream_rejects_each_truncated_suffix() {
