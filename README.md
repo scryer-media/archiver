@@ -39,7 +39,7 @@ npm run check   # type check and tests
 npm run build   # production build in dist/
 ```
 
-The archive engine is Rust compiled to WebAssembly. A prebuilt copy is committed in `public/engine/`. To rebuild it after changing `engine/`, install Rust with the `wasm32-unknown-emscripten` target, Emscripten and Binaryen (`wasm-opt`), then run:
+The archive engine is Rust compiled to WebAssembly and requires a browser with SIMD128 support. A prebuilt copy is committed in `public/engine/`. To rebuild it after changing `engine/`, install Rust with the `wasm32-unknown-emscripten` target, Emscripten and Binaryen (`wasm-opt`), then run:
 
 ```sh
 sh engine/build.sh
@@ -48,6 +48,14 @@ sh engine/build.sh
 The engine uses the Rust `zip` crate to read archives and create Store, Deflate, and AES-256 ZIPs. Download bundles use a streaming Rust ZIP64 writer that can wait for the browser between directory records. The tests use zip.js to check interoperability.
 
 All Rust dependencies are pinned to exact crates.io versions in `engine/Cargo.toml`.
+
+### Compare two engine builds
+
+Copy the reference build's `archive-engine.js` and `archive_engine.wasm` into `.cache/simd-bench/baseline/`. Leave the candidate in `public/engine/`. Serve the repository root as static files on loopback (for example, `python3 -m http.server 8000 --bind 127.0.0.1`) and open [the benchmark](http://127.0.0.1:8000/tests/benchmark-engine.html). Keep the tab active.
+
+The worker alternates build order, checks output bytes and reports median engine time after two warmup pairs and eight measured pairs. The input is the first 4 MiB of the reference WASM for compression and PAR2, plus the repository's RAR and PAR3 fixtures. The timings exclude startup, input staging, output comparison and browser storage.
+
+For a separate 4 MiB PAR3 comparison, save the same first 4 MiB as `.cache/simd-bench/par3/sample.bin`. In that directory, use the `par3-rs` example command `par3rs create . set.par3 -s 65536 -c 8 sample.bin` and open [the PAR3 benchmark](http://127.0.0.1:8000/tests/benchmark-engine.html?par3).
 
 ## Issues
 

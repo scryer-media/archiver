@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Archiver engine benchmark</title>
+<style>
+  body { margin: 3rem auto; max-width: 46rem; font: 16px system-ui; color-scheme: light dark }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums }
+  th, td { padding: .5rem; border-bottom: 1px solid #8886; text-align: right }
+  :first-child:is(th, td) { text-align: left }
+</style>
+<h1>Archiver engine benchmark</h1>
+<p>Median time per operation in milliseconds. A negative change means less time.</p>
+<table>
+  <thead><tr><th>Operation<th>Baseline<th>Candidate<th>Change</thead>
+  <tbody></tbody>
+</table>
+<p id="status" role="status">Running…</p>
+<script type="module">
+  const status = document.querySelector('#status');
+  const worker = new Worker('./benchmark-engine.mjs' + location.search, {type: 'module'});
+  worker.onerror = event => { status.textContent = event.message; };
+  worker.onmessage = ({data}) => {
+    console.log(data);
+    if (data.done || data.error) {
+      status.textContent = data.error || 'Complete. All output checks passed.';
+      worker.terminate();
+      return;
+    }
+    const row = document.querySelector('tbody').insertRow();
+    for (const value of [data.label, data.before.toFixed(3), data.after.toFixed(3), data.changePct.toFixed(1) + '%']) {
+      row.insertCell().textContent = value;
+    }
+  };
+</script>
+</html>
