@@ -285,7 +285,7 @@ function initRuntime() {
   if (!Module["noFSInit"] && !FS.initialized) FS.init();
   TTY.init();
   // End ATINITS hooks
-  wasmExports["L"]();
+  wasmExports["K"]();
   // Begin ATPOSTCTORS hooks
   FS.ignorePermissions = false;
   // End ATPOSTCTORS hooks
@@ -3537,17 +3537,6 @@ function ___syscall_renameat(olddirfd, oldpath, newdirfd, newpath) {
   }
 }
 
-function ___syscall_rmdir(path) {
-  try {
-    path = SYSCALLS.getStr(path);
-    FS.rmdir(path);
-    return 0;
-  } catch (e) {
-    if (typeof FS === "undefined" || !(e.name === "ErrnoError")) throw e;
-    return -e.errno;
-  }
-}
-
 function ___syscall_stat64(path, buf) {
   try {
     path = SYSCALLS.getStr(path);
@@ -4152,57 +4141,56 @@ Module["WORKERFS"] = WORKERFS;
 // End JS library exports
 // end include: postlibrary.js
 // Imports from the Wasm binary.
-var _free, _malloc, _zip_download_begin, _zip_download_directory, _zip_download_end, _zip_download_error, _zip_download_finish, _zip_download_free, _zip_download_input, _zip_download_lookup, _zip_download_new, _zip_download_next, _zip_download_output, _zip_download_time, _zip_download_write, _engine_free, _engine_heap_bytes, _engine_run, _main, _emscripten_stack_get_end, _emscripten_stack_get_base, ___trap, _emscripten_stack_init, __emscripten_stack_restore, __emscripten_stack_alloc, _emscripten_stack_get_current, ___set_stack_limits, memory, __indirect_function_table, wasmMemory;
+var _free, _malloc, _engine_free, _engine_heap_bytes, _engine_run, _main, _zip_download_begin, _zip_download_directory, _zip_download_end, _zip_download_error, _zip_download_finish, _zip_download_free, _zip_download_input, _zip_download_lookup, _zip_download_new, _zip_download_next, _zip_download_output, _zip_download_time, _zip_download_write, _emscripten_stack_get_end, _emscripten_stack_get_base, ___trap, _emscripten_stack_init, __emscripten_stack_restore, __emscripten_stack_alloc, _emscripten_stack_get_current, ___set_stack_limits, memory, __indirect_function_table, wasmMemory;
 
 function assignWasmExports(wasmExports) {
-  _free = Module["_free"] = wasmExports["M"];
-  _malloc = Module["_malloc"] = wasmExports["N"];
-  _zip_download_begin = Module["_zip_download_begin"] = wasmExports["O"];
-  _zip_download_directory = Module["_zip_download_directory"] = wasmExports["P"];
-  _zip_download_end = Module["_zip_download_end"] = wasmExports["Q"];
-  _zip_download_error = Module["_zip_download_error"] = wasmExports["R"];
-  _zip_download_finish = Module["_zip_download_finish"] = wasmExports["S"];
-  _zip_download_free = Module["_zip_download_free"] = wasmExports["T"];
-  _zip_download_input = Module["_zip_download_input"] = wasmExports["U"];
-  _zip_download_lookup = Module["_zip_download_lookup"] = wasmExports["V"];
-  _zip_download_new = Module["_zip_download_new"] = wasmExports["W"];
-  _zip_download_next = Module["_zip_download_next"] = wasmExports["X"];
-  _zip_download_output = Module["_zip_download_output"] = wasmExports["Y"];
-  _zip_download_time = Module["_zip_download_time"] = wasmExports["Z"];
-  _zip_download_write = Module["_zip_download_write"] = wasmExports["_"];
-  _engine_free = Module["_engine_free"] = wasmExports["$"];
-  _engine_heap_bytes = Module["_engine_heap_bytes"] = wasmExports["aa"];
-  _engine_run = Module["_engine_run"] = wasmExports["ba"];
-  _main = Module["_main"] = wasmExports["ca"];
-  _emscripten_stack_get_end = wasmExports["da"];
-  _emscripten_stack_get_base = wasmExports["ea"];
-  ___trap = wasmExports["fa"];
-  _emscripten_stack_init = wasmExports["ga"];
-  __emscripten_stack_restore = wasmExports["ha"];
-  __emscripten_stack_alloc = wasmExports["ia"];
-  _emscripten_stack_get_current = wasmExports["ja"];
-  ___set_stack_limits = Module["___set_stack_limits"] = wasmExports["ka"];
-  memory = wasmMemory = wasmExports["K"];
+  _free = Module["_free"] = wasmExports["L"];
+  _malloc = Module["_malloc"] = wasmExports["M"];
+  _engine_free = Module["_engine_free"] = wasmExports["N"];
+  _engine_heap_bytes = Module["_engine_heap_bytes"] = wasmExports["O"];
+  _engine_run = Module["_engine_run"] = wasmExports["P"];
+  _main = Module["_main"] = wasmExports["Q"];
+  _zip_download_begin = Module["_zip_download_begin"] = wasmExports["R"];
+  _zip_download_directory = Module["_zip_download_directory"] = wasmExports["S"];
+  _zip_download_end = Module["_zip_download_end"] = wasmExports["T"];
+  _zip_download_error = Module["_zip_download_error"] = wasmExports["U"];
+  _zip_download_finish = Module["_zip_download_finish"] = wasmExports["V"];
+  _zip_download_free = Module["_zip_download_free"] = wasmExports["W"];
+  _zip_download_input = Module["_zip_download_input"] = wasmExports["X"];
+  _zip_download_lookup = Module["_zip_download_lookup"] = wasmExports["Y"];
+  _zip_download_new = Module["_zip_download_new"] = wasmExports["Z"];
+  _zip_download_next = Module["_zip_download_next"] = wasmExports["_"];
+  _zip_download_output = Module["_zip_download_output"] = wasmExports["$"];
+  _zip_download_time = Module["_zip_download_time"] = wasmExports["aa"];
+  _zip_download_write = Module["_zip_download_write"] = wasmExports["ba"];
+  _emscripten_stack_get_end = wasmExports["ca"];
+  _emscripten_stack_get_base = wasmExports["da"];
+  ___trap = wasmExports["ea"];
+  _emscripten_stack_init = wasmExports["fa"];
+  __emscripten_stack_restore = wasmExports["ga"];
+  __emscripten_stack_alloc = wasmExports["ha"];
+  _emscripten_stack_get_current = wasmExports["ia"];
+  ___set_stack_limits = Module["___set_stack_limits"] = wasmExports["ja"];
+  memory = wasmMemory = wasmExports["J"];
   __indirect_function_table = wasmExports["__indirect_function_table"];
 }
 
 var wasmImports = {
   /** @export */ a: ___handle_stack_overflow,
   /** @export */ l: ___syscall_chmod,
-  /** @export */ J: ___syscall_fchmod,
+  /** @export */ I: ___syscall_fchmod,
   /** @export */ c: ___syscall_fcntl64,
-  /** @export */ I: ___syscall_fstat64,
-  /** @export */ H: ___syscall_ftruncate64,
-  /** @export */ G: ___syscall_getcwd,
-  /** @export */ F: ___syscall_getdents64,
-  /** @export */ E: ___syscall_linkat,
-  /** @export */ D: ___syscall_lstat64,
+  /** @export */ H: ___syscall_fstat64,
+  /** @export */ G: ___syscall_ftruncate64,
+  /** @export */ F: ___syscall_getcwd,
+  /** @export */ E: ___syscall_getdents64,
+  /** @export */ D: ___syscall_linkat,
+  /** @export */ C: ___syscall_lstat64,
   /** @export */ k: ___syscall_mkdirat,
-  /** @export */ C: ___syscall_newfstatat,
+  /** @export */ B: ___syscall_newfstatat,
   /** @export */ j: ___syscall_openat,
   /** @export */ i: ___syscall_readlinkat,
   /** @export */ h: ___syscall_renameat,
-  /** @export */ B: ___syscall_rmdir,
   /** @export */ A: ___syscall_stat64,
   /** @export */ g: ___syscall_unlinkat,
   /** @export */ q: __abort_js,
