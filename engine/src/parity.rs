@@ -94,6 +94,11 @@ pub fn create_at(r: &Request, base: &str) -> Result<Value, String> {
         );
         options.block_sizing = par2_rs::BlockSizing::Bytes(block);
         options.memory_limit = Some(r.memory_budget()?);
+        #[cfg(target_os = "emscripten")]
+        {
+            // Multi-stripe plans otherwise hash the source on a separate OS thread.
+            options.read_strategy = par2_rs::ReadStrategy::Sequential;
+        }
         options.recovery_amount = if let Some(count) = r.recovery_blocks {
             par2_rs::RecoveryAmount::Count(count.try_into().map_err(err)?)
         } else {

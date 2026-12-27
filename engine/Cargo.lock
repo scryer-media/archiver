@@ -35,7 +35,7 @@ dependencies = [
  "lamfold",
  "lamfold-iso",
  "lamfold-udf",
- "lz4_flex 1.0.0",
+ "lz4_flex",
  "lzma-turbo",
  "mbrotli",
  "mzstd",
@@ -640,15 +640,6 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "lz4_flex"
-version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
-dependencies = [
- "twox-hash",
-]
-
-[[package]]
-name = "lz4_flex"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd299669dda1653203f6964918007a601ac97198f71d3db01c6037f32f0c15db"
@@ -722,9 +713,9 @@ dependencies = [
 
 [[package]]
 name = "mzstd"
-version = "0.2.19"
+version = "0.2.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a88fab7257e801e1983a6409915cd57e24bfe8838a5baf0717852f03bb9d38b7"
+checksum = "aede2b1ec90cc4a7b845b14a938d008f783cca8526e0b4e204101a4a10f44e81"
 dependencies = [
  "borrowed-buf",
  "branches",
@@ -823,9 +814,9 @@ checksum = "b3a3c750b1f40e435b45e6d3de2193a10ec847627b68ed180c78fc4ded7d8593"
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.109"
+version = "1.0.112"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34611df00ec4384840ce3db3961b9140195898b223594a99760834a95c39a2b0"
+checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
 dependencies = [
  "unicode-ident",
 ]
@@ -968,9 +959,9 @@ dependencies = [
 
 [[package]]
 name = "sevenz-turbo"
-version = "0.31.8"
+version = "0.31.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbad6e6479336327eddbc49d9e12c8a9d976f14ac14c9410919f8de1c431bd79"
+checksum = "0a73a9a4c5005ca3a47bf1eaa72e64431f846114ef8b58609a502183a813996d"
 dependencies = [
  "aes",
  "bzip2-turbo",
@@ -978,7 +969,7 @@ dependencies = [
  "flate2",
  "getrandom",
  "js-sys",
- "lz4_flex 0.14.2",
+ "lz4_flex",
  "lzma-turbo",
  "mbrotli",
  "mzstd",

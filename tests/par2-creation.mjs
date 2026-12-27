@@ -12,6 +12,15 @@ async function run(op, files, options = {}) {
   return result;
 }
 
+// Large slices can split the encode into stripes. The worker has no OS threads.
+const large = new File(Array(64).fill(payload), 'large.bin');
+for (const settings of [{blockSize: 262144, recoveryBlocks: 8}, {}]) {
+  const set = await run('create', [large], {creation: settings});
+  const volumes = set.files.map(({name, blob}) => new File([blob], name));
+  assert.ok(volumes.some(file => file.name.endsWith('.par2')));
+  assert.equal((await run('verify', [large, ...volumes])).complete, true);
+}
+
 const created = await run('create', [source], {creation});
 const parity = created.files.map(({name, blob}) => new File([blob], name));
 assert.ok(parity.some(file => file.name === 'recovery.par2'));
