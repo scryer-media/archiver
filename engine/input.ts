@@ -1,9 +1,11 @@
+import type { WindowReader } from './window-reader';
 export interface InputReadMetrics { readCalls:number; backingReads:number; backingBytes:number; cacheHitBytes:number; peakCacheBytes:number }
 const READ_WINDOW=4*1024*1024,MAX_CACHE=8*1024*1024;
-// File objects are immutable snapshots. Keep only two completed read windows;
+// File objects are immutable snapshots. Keep at most MAX_CACHE bytes;
 // decoder reads no longer require a separate browser Blob/FD lifecycle each time.
-export function cachedInputReads(workerfs:any):{read:(stream:any,buffer:Uint8Array,offset:number,length:number,position:number)=>number;metrics:InputReadMetrics} {
+export function cachedInputReads(workerfs:any,reader?:WindowReader):{read:(stream:any,buffer:Uint8Array,offset:number,length:number,position:number)=>number;metrics:InputReadMetrics} {
  const metrics:InputReadMetrics={readCalls:0,backingReads:0,backingBytes:0,cacheHitBytes:0,peakCacheBytes:0};
+ const windowSize=reader?.size??READ_WINDOW;
  const windows:{node:any;start:number;bytes:Uint8Array}[]=[];
  return {metrics,read(stream,buffer,offset,length,position){
   metrics.readCalls++;
@@ -12,13 +14,14 @@ export function cachedInputReads(workerfs:any):{read:(stream:any,buffer:Uint8Arr
   if(position>=size||length===0)return 0;
   const count=Math.min(length,size-position);let copied=0;
   while(copied<count){
-   const at=position+copied,start=Math.floor(at/READ_WINDOW)*READ_WINDOW;
+   const at=position+copied,start=Math.floor(at/windowSize)*windowSize;
    let index=windows.findIndex(window=>window.node===node&&window.start===start),hit=index>=0,window;
    if(hit){window=windows.splice(index,1)[0];}
    else{
-    while(windows.length>=2)windows.shift();
-    const end=Math.min(size,start+READ_WINDOW),chunk=node.contents.slice(start,end);
-    const bytes=new Uint8Array(workerfs.reader.readAsArrayBuffer(chunk));
+    const evicted=windows.length>=MAX_CACHE/windowSize?windows.shift():undefined;
+    const end=Math.min(size,start+windowSize);
+    const bytes=reader ? reader.read(node.contents,start,end-start,evicted?.bytes)
+      : new Uint8Array(workerfs.reader.readAsArrayBuffer(node.contents.slice(start,end)));
     metrics.backingReads++;metrics.backingBytes+=bytes.byteLength;
     if(bytes.byteLength!==end-start)throw Error('Archive input changed or returned an incomplete read');
     window={node,start,bytes};
@@ -40,10 +43,10 @@ export function inputReadFailure(name:string,error:unknown):string{
 // Mount inputs lazily without WORKERFS's prototype-bearing parent cache.
 // A failed read reaches the engine as EIO: Emscripten turns only FS.ErrnoError
 // into an error code, and any other exception aborts the WebAssembly instance.
-export function mountInputs(module:any,files:File[],names:string[],onFailure?:(message:string)=>void):InputReadMetrics {
+export function mountInputs(module:any,files:File[],names:string[],onFailure?:(message:string)=>void,reader?:WindowReader):InputReadMetrics {
   const fs=module.FS,workerfs=module.WORKERFS;
   fs.mkdir('/input');fs.mount(workerfs,{},'/input');
-  const cached=cachedInputReads(workerfs);
+  const cached=cachedInputReads(workerfs,reader);
   const reads={metrics:cached.metrics,read(stream:any,buffer:Uint8Array,offset:number,length:number,position:number){
     try{return cached.read(stream,buffer,offset,length,position);}
     catch(error){if(error instanceof fs.ErrnoError)throw error;onFailure?.(inputReadFailure(stream.node.name,error));throw new fs.ErrnoError(29);}

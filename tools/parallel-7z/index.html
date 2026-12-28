@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parallel 7z · Archiver</title>
+<style>
+  body { margin: 10vh auto; padding: 0 1.5rem; max-width: 38rem; background: #10161a; color: #edf5f6; font: 1rem/1.6 system-ui }
+  header, a { color: #8de3c0 }
+  h1 { margin: .3em 0; letter-spacing: -.04em; font-size: 2.5rem }
+  p { color: #b3c3cb }
+  form { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; padding: 1.5rem 0; border-block: 1px solid #354348 }
+  input { width: 100%; padding: 1rem; border: 1px dashed #607077 }
+  button, select, input::file-selector-button { padding: .6rem 1rem; border: none; border-radius: .3rem; background: #263942; color: inherit; font: inherit; cursor: pointer }
+  button[type=submit] { background: #8de3c0; color: #10161a; font-weight: 600 }
+  button:disabled { opacity: .45; cursor: default }
+  output { display: block; margin: 1.5rem 0 .6rem; white-space: pre-line; font-variant-numeric: tabular-nums }
+</style>
+<header>Archiver / Browser prototype</header>
+<h1>Parallel 7z</h1>
+<p>Compress one file locally with LZMA2. The browser keeps the archive on disk until the next run or page exit. Save it before starting again.</p>
+<form>
+  <input type="file" id="input" aria-label="Source file" required>
+  <label>Workers <select id="workers"><option>2</option><option>4</option></select></label>
+  <label>Block size <select id="block"><option value="4">4 MiB</option><option value="16" selected>16 MiB</option><option value="32">32 MiB</option></select></label>
+  <button type="submit">Compress</button>
+  <button type="button" disabled>Cancel</button>
+</form>
+<output role="status">Choose a file to begin.</output>
+<a hidden download="archive.7z">Save archive.7z</a>
+<script type="module" src="./index.ts"></script>
+</html>

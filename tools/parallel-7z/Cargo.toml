@@ -1,0 +1,11 @@
+[package]
+name = "archive-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+sevenz-turbo = { git = "https://github.com/scryer-media/sevenz-turbo.git", rev = "e2d9af5e8c59b9ae58a3bf1b4706cb027ae17714", default-features = false, features = ["compress", "native-crypto"] }
+
+[profile.release]
+lto = true
