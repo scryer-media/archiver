@@ -7,7 +7,8 @@ import { mountInputs, protectMemoryDirectories } from './input';
 import { engineAssets } from './wasm-variant.ts';
 import { DiskVolume } from './opfs';
 import { DirectOutput } from './direct-output';
-import { JspiOutput, supportsJspi } from './jspi-output';
+import { JspiOutput } from './jspi-output';
+import { JspiInput, runSuspending, supportsJspi } from './jspi';
 import { selectEntries } from './selection';
 const MEMORY_LIMIT = 128 * 1024 * 1024;
 function setZipMemberTimes(output: DirectOutput, entries: ArchiveEntry[]) {
@@ -37,20 +38,23 @@ self.onmessage = async ({ data }) => {
     const assets = engineAssets(import.meta.env.PROD ? import.meta.env.VITE_NATIVE_ENGINE_VERSION : undefined);
     const runtimeUrl = new URL(assets.script, self.location.origin).href;
     const { default: createModule } = await import(/* @vite-ignore */ runtimeUrl);
-    if (op === 'extract' && options.outputDirectory && supportsJspi()) {
+    const canSuspend = supportsJspi();
+    const input = canSuspend && files.length && typeof Blob.prototype.stream === 'function' &&
+      typeof ReadableStreamBYOBReader === 'function' ? new JspiInput() : undefined;
+    if (op === 'extract' && options.outputDirectory && canSuspend) {
       jspi = new JspiOutput(options.outputDirectory, data.progressPort);
     }
-    const module = await createModule({ wrapDirectOutput: jspi?.wrap, locateFile: assets.locateFile, print: () => {}, printErr: (line:string) => { if (!import.meta.env.PROD) console.error('[engine]', line); } });
+    const module = await createModule({ wrapInput: input?.wrap, wrapDirectOutput: jspi?.wrap, locateFile: assets.locateFile, print: () => {}, printErr: (line:string) => { if (!import.meta.env.PROD) console.error('[engine]', line); } });
     // An older cached loader cannot drain commands at syscall boundaries.
     if (jspi && !jspi.installed) jspi = undefined;
     // File-backed WORKERFS reads original input lazily. All mutations, copies,
     // dynamic output files and repair scratch data live under the private /out mount.
-    const inputReads=mountInputs(module,files,names,message=>{inputFailure??=message;});
+    const inputReads=mountInputs(module,files,names,message=>{inputFailure??=message;}, input);
     module.FS.mkdir('/out');
     installWriteBudget(module,budget);
     const runEngine=async (request:any)=>{
       const json = JSON.stringify(request);
-      const pointer = jspi ? await jspi.run(module, json) : module.ccall('engine_run','number',['string'],[json]);
+      const pointer = jspi || input?.installed ? await runSuspending(module, json) : module.ccall('engine_run','number',['string'],[json]);
       try{return JSON.parse(module.UTF8ToString(pointer));}finally{module._engine_free(pointer);}
     };
     let totals:{totalBytes:number;totalFiles:number}|undefined;

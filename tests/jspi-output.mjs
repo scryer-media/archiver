@@ -18,6 +18,7 @@ const extract = async (testDirectory, outputLimitBytes) =>
 const result = await extract('success', payload.length);
 assert.ifError(result.error);
 assert.equal(result.metrics.jspi, true);
+if (typeof ReadableStreamBYOBReader === 'function') assert.ok(result.metrics.inputReads.asyncReads > 0);
 assert.equal(result.savedFiles, 2);
 assert.equal(result.writeBudgetUsed, payload.length);
 assert.equal(result.stats.peak, 1);

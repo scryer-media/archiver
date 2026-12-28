@@ -1,14 +1,6 @@
 import { DirectorySink, type OutputTotals } from './directory-sink';
 
-type Jspi = {
-  Suspending: new (fn: (...args: any[]) => number | Promise<number>) => unknown;
-  promising: (fn: (pointer: number) => number) => (pointer: number) => Promise<number>;
-};
-const wasm = WebAssembly as typeof WebAssembly & Jspi;
-
-export function supportsJspi(): boolean {
-  return typeof wasm.Suspending === 'function' && typeof wasm.promising === 'function';
-}
+import { wasm } from './jspi';
 
 // FS callbacks must return synchronously. Only the enclosing Wasm import may
 // suspend. Drain the commands from that syscall before Rust can issue another.
@@ -60,18 +52,6 @@ export class JspiOutput {
       return this.drain().then(() => result, () => ioError);
     });
   };
-
-  async run(module: any, request: string): Promise<number> {
-    // ccall releases its stack strings when the synchronous call returns.
-    // Keep this request alive through all suspensions, including failed writes.
-    const bytes = new TextEncoder().encode(request + '\0');
-    const input = module._malloc(bytes.length);
-    if (!input) throw new Error('Could not allocate the archive request');
-    try {
-      module.HEAPU8.set(bytes, input);
-      return await wasm.promising(module._engine_run)(input);
-    } finally { module._free(input); }
-  }
 
   async finish() {
     if (this.error) throw this.error;

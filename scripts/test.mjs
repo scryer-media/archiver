@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const tests=[
  'wasm-variant','input-read-window','output-budget','output-budget-worker','production-csp','password','archive-groups','delivery-model','progress-model','create-file-options','creation-policy',
- 'download-contracts','download-preflight','download-lifecycle','download-native-bridge','jspi-output',
+ 'download-contracts','download-preflight','download-lifecycle','download-native-bridge','jspi-input','jspi-output',
  'native-stream','offline-cache-contracts','repair-publication','par2-creation','zip-security',
  'zip-security-aes','zip-security-resources','zip-links','destination-filesystem-aliases',
  'compressed-tar-destination','zip-stream','seven-many-files','expansion-pause','selective-extract','skip-files',

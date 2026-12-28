@@ -44,6 +44,12 @@ if (ENVIRONMENT_IS_NODE) {
 // include: direct-output.pre.js
 // Keep the normal synchronous ABI for all other consumers of this module.
 // Wrap the named syscalls before Emscripten builds its minified import table.
+if (Module["wrapInput"]) {
+  const wrapRead = Module["wrapInput"];
+  _fd_read = wrapRead(_fd_read, false);
+  _fd_pread = wrapRead(_fd_pread, true);
+}
+
 if (Module["wrapDirectOutput"]) {
   const wrap = Module["wrapDirectOutput"];
   _fd_write = wrap(_fd_write, 29);
