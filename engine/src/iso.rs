@@ -1,7 +1,7 @@
 //! Disc images: ISO 9660 (with Joliet, Rock Ridge and zisofs) and UDF 1.02–2.01,
 //! read in pure Rust through lamfold. Images open read-only; nothing is created.
 use super::{BoundedOutput, Request, Selection, err, links, member_output, safe};
-use lamfold::{BlockCache, BlockSource, FileKind, FoldError, FoldFrontend, NoVerifier, NodeId};
+use lamfold::{BlockSource, FileKind, FoldError, FoldFrontend, NoVerifier, NodeId};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -13,7 +13,6 @@ const MAX_DEPTH: usize = 256;
 const MAX_LINK_TARGET: usize = 16 * 1024;
 const MAX_LINK_BYTES: usize = 4 * 1024 * 1024;
 const CHUNK: usize = 1024 * 1024;
-const CACHE_BYTES: usize = 4 * 1024 * 1024;
 
 pub(crate) struct Source {
     file: File,
@@ -172,9 +171,7 @@ pub fn run(request: &Request) -> Result<Value, String> {
 }
 
 fn image<F: FoldFrontend<Source>>(request: &Request, source: Source) -> Result<Value, String> {
-    let mut cache = BlockCache::new(CACHE_BYTES);
     let mut cx = lamfold::SubstrateCtx {
-        cache: &mut cache,
         verifier: &NoVerifier,
     };
     let mut volume = F::open(source, &mut cx).map_err(fold)?;
@@ -331,7 +328,7 @@ fn inventory<F: FoldFrontend<Source>>(
                     }
                     (metadata.size, false, None)
                 }
-                FileKind::Other => {
+                _ => {
                     return Err(format!("Unsupported special file in disc image: {name}"));
                 }
             };
@@ -387,9 +384,7 @@ mod tests {
         serde_json::from_value(json!({"op":op,"format":"iso","paths":[path]})).unwrap()
     }
     fn contents<F: FoldFrontend<Source>>(path: &str) -> Vec<(String, Vec<u8>)> {
-        let mut cache = BlockCache::new(CACHE_BYTES);
         let mut cx = lamfold::SubstrateCtx {
-            cache: &mut cache,
             verifier: &NoVerifier,
         };
         let mut source = Source::open(path).unwrap();

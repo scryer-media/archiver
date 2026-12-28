@@ -1,3 +1,4 @@
+import {loaderLogo} from './icons';
 import type {CreateOptions} from '../engine/client';
 import {ArchiveEngine} from './tool-engine';
 import {recoverySetName} from './archive-groups';
@@ -24,6 +25,7 @@ const renamed=(file:Output,stem:string)=>{const base=['archive.','recovery.'].fi
 
 /** Creates archives one after another, so the Create screen is free for the next one. An archive to download now runs next; a queued one waits its turn and is kept until downloaded. */
 export class CreateQueue {
+ private activeLogo?:HTMLPictureElement;
  private jobs:Job[]=[];private next=1;private active?:Job;private engine?:ArchiveEngine;private tracker=new ProgressTracker();private timer?:ReturnType<typeof setInterval>;private abortActive?:()=>void;
  constructor(private host:HTMLElement,private helpers:Helpers){host.addEventListener('click',event=>this.click(event));}
  get running(){return !!this.active;}
@@ -41,7 +43,7 @@ export class CreateQueue {
   this.timer=setInterval(()=>this.renderActive(),1000);
   for(let job=this.jobs.find(item=>item.state==='queued');job;job=this.jobs.find(item=>item.state==='queued')){
    const engine=this.engine=new ArchiveEngine(update=>this.progress(engine,update));
-   this.active=job;job.state='active';this.tracker.start(performance.now());this.render();
+   this.active=job;this.activeLogo=loaderLogo(32);job.state='active';this.tracker.start(performance.now());this.render();
    try{
     const cancelled=new Promise<never>((_resolve,reject)=>{this.abortActive=()=>reject(new Error('Cancelled'));});
     const result=await Promise.race([engine.create(job.files,{...job.options,stem:job.stem,delivery:job.stream&&job.delivery==='download'?'download':undefined}),cancelled]);
@@ -58,7 +60,7 @@ export class CreateQueue {
      }
     }
    }catch(error){if(job.state==='active'){job.state='failed';job.detail=error instanceof Error?error.message:String(error);}}
-   finally{this.abortActive=undefined;if(this.engine===engine)this.engine=undefined;if(job.engine!==engine)void engine.dispose();this.active=undefined;}
+   finally{this.abortActive=undefined;if(this.engine===engine)this.engine=undefined;if(job.engine!==engine)void engine.dispose();this.active=undefined;this.activeLogo=undefined;}
    this.render();
   }
   if(this.timer)clearInterval(this.timer);this.timer=undefined;
@@ -94,7 +96,7 @@ export class CreateQueue {
  private progress(engine:ArchiveEngine,update:ProgressSample){if(engine!==this.engine)return;this.tracker.update(update,performance.now());this.renderActive();}
  private row(job:Job){
   const {svg,esc,size}=this.helpers,name=esc(job.name);
-  if(job.state==='active')return `<li class="queue-row active" data-row="${job.id}"><span class="file-symbol">${svg('box')}</span><div class="queue-main"><div class="queue-line"><span class="file-name">${name}</span><span class="queue-percent" data-field="percent"></span></div><progress max="100" aria-label="Progress for ${name}"></progress><span class="queue-phase" data-field="phase"></span><div class="queue-line queue-stats"><span data-field="bytes"></span><span data-field="files"></span><span data-field="rate"></span><span data-field="eta"></span><span data-field="elapsed"></span></div></div><button class="queue-x" data-create="cancel" data-job="${job.id}" aria-label="Cancel ${name}">${svg('close')}</button></li>`;
+  if(job.state==='active')return `<li class="queue-row active" data-row="${job.id}"><span class="file-symbol" data-loader></span><div class="queue-main"><div class="queue-line"><span class="file-name">${name}</span><span class="queue-percent" data-field="percent"></span></div><progress max="100" aria-label="Progress for ${name}"></progress><span class="queue-phase" data-field="phase"></span><div class="queue-line queue-stats"><span data-field="bytes"></span><span data-field="files"></span><span data-field="rate"></span><span data-field="eta"></span><span data-field="elapsed"></span></div></div><button class="queue-x" data-create="cancel" data-job="${job.id}" aria-label="Cancel ${name}">${svg('close')}</button></li>`;
   const symbol=job.state==='done'?`<span class="file-symbol ok">${svg('check')}</span>`:job.state==='failed'?`<span class="file-symbol failed">${svg('alert')}</span>`:job.state==='cancelled'?`<span class="file-symbol muted">${svg('close')}</span>`:`<span class="file-symbol">${svg('box')}</span>`;
   const detail=job.state==='queued'?`Waiting · ${job.files.length} ${job.files.length===1?'file':'files'} · ${size(job.size)}`:esc(job.detail||'');
   const action=job.state==='queued'?`<button class="queue-x" data-create="remove" data-job="${job.id}" aria-label="Remove ${name} from queue">${svg('close')}</button>`:job.outputs?.length?job.downloaded?`<button class="secondary" data-create="save" data-job="${job.id}">${svg('arrow')} Download again</button>`:`<button class="primary" data-create="save" data-job="${job.id}">${svg('arrow')} Download</button>`:'';
@@ -104,6 +106,7 @@ export class CreateQueue {
   this.host.hidden=!this.jobs.length;if(this.host.hidden)return;
   const done=this.jobs.filter(job=>job.state==='done').length,counted=this.jobs.filter(job=>job.state!=='cancelled').length,finished=this.jobs.some(job=>!['queued','active'].includes(job.state));
   const {svg}=this.helpers;this.host.innerHTML=`<div class="queue-head"><div><h2>Creating</h2><span class="queue-count">${done} of ${counted} done</span></div><div class="queue-actions">${finished?`<button class="quiet" data-create="clear">${svg('trash')} Clear finished</button>`:''}${this.active?`<button class="danger" data-create="cancel-all">${svg('close')} Cancel all</button>`:''}</div></div><ol class="queue-list">${this.jobs.map(job=>this.row(job)).join('')}</ol>`;
+  if(this.activeLogo)this.host.querySelector('[data-loader]')?.append(this.activeLogo);
   this.renderActive();
  }
  private renderActive(){

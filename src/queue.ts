@@ -1,3 +1,4 @@
+import {loaderLogo} from './icons';
 import {loadOnScroll,moreLine} from './scroll-more';
 import type {ExtractionOptions} from '../engine/client';
 import {ArchiveEngine,zipDownloadName} from './tool-engine';
@@ -21,6 +22,7 @@ const safePath=(name:string)=>{const parts=name.split('/');if(!name||name.starts
 
 /** Extracts archive sets one after another. With a chosen folder everything goes there. Without one, an archive holding one file goes to Downloads. One holding several is kept in this tab when it fits, and one too large for the tab waits for a folder; where the browser cannot write to a folder it downloads as one ZIP instead. */
 export class ExtractionQueue {
+ private activeLogo?:HTMLPictureElement;
  private jobs:Job[]=[];private next=1;private engine?:ArchiveEngine;private active?:Job;private destination?:FileSystemDirectoryHandle;
  private tracker=new ProgressTracker();private timer?:ReturnType<typeof setInterval>;private started=0;private finishedAt=0;private stopping=false;private abortActive?:()=>void;
  constructor(private host:HTMLElement,private helpers:Helpers){host.addEventListener('click',event=>this.click(event));}
@@ -67,7 +69,7 @@ export class ExtractionQueue {
   for(let job=this.jobs.find(item=>item.state==='queued');job&&!this.stopping;job=this.jobs.find(item=>item.state==='queued')){
    const engine=this.engine=new ArchiveEngine(update=>this.progress(engine,update));
    engine.onExpansion=askExpansion(pause=>{job!.pause=pause;this.render();});
-   this.active=job;job.state='active';this.tracker.start(performance.now());this.render();
+   this.active=job;this.activeLogo=loaderLogo(32);job.state='active';this.tracker.start(performance.now());this.render();
    try{
     // Dispose does not settle every native call, so cancellation also releases the loop directly.
     const cancelled=new Promise<never>((_resolve,reject)=>{this.abortActive=()=>reject(new Error('Cancelled'));});
@@ -97,7 +99,7 @@ export class ExtractionQueue {
      }
     }
    }catch(error){if(job.state==='active'){job.state='failed';job.detail=error instanceof Error?error.message:String(error);}}
-   finally{this.abortActive=undefined;if(this.engine===engine){this.engine=undefined;if(job.engine!==engine)void engine.dispose();}this.active=undefined;}
+   finally{this.abortActive=undefined;if(this.engine===engine){this.engine=undefined;if(job.engine!==engine)void engine.dispose();}this.active=undefined;this.activeLogo=undefined;}
    this.render();
   }
   this.stopping=false;if(this.timer)clearInterval(this.timer);this.timer=undefined;this.finishedAt=performance.now();this.render();
@@ -171,7 +173,7 @@ export class ExtractionQueue {
  private row(job:Job){
   const {svg,esc}=this.helpers,name=esc(job.name);
   if(job.state==='active'&&job.pause)return `<li class="queue-row active paused" data-row="${job.id}"><span class="file-symbol warn">${svg('alert')}</span><div class="queue-main"><span class="file-name">${name}</span><span class="queue-detail" role="alert">${esc(expansionMessage(job.pause,this.helpers.size))}</span></div><div class="queue-pause-actions"><button class="danger" data-queue="stop" data-job="${job.id}">${svg('stop')} Stop</button><button class="primary" data-queue="keep" data-job="${job.id}">${svg('play')} Keep going</button></div></li>`;
-  if(job.state==='active')return `<li class="queue-row active" data-row="${job.id}"><span class="file-symbol">${svg('box')}</span><div class="queue-main"><div class="queue-line"><span class="file-name">${name}</span><span class="queue-percent" data-field="percent"></span></div><progress max="100" aria-label="Progress for ${name}"></progress><div class="queue-line queue-stats"><span data-field="bytes"></span><span data-field="files"></span><span data-field="rate"></span><span data-field="eta"></span></div></div><button class="queue-x" data-queue="cancel" data-job="${job.id}" aria-label="Cancel ${name}">${svg('close')}</button></li>`;
+  if(job.state==='active')return `<li class="queue-row active" data-row="${job.id}"><span class="file-symbol" data-loader></span><div class="queue-main"><div class="queue-line"><span class="file-name">${name}</span><span class="queue-percent" data-field="percent"></span></div><progress max="100" aria-label="Progress for ${name}"></progress><div class="queue-line queue-stats"><span data-field="bytes"></span><span data-field="files"></span><span data-field="rate"></span><span data-field="eta"></span></div></div><button class="queue-x" data-queue="cancel" data-job="${job.id}" aria-label="Cancel ${name}">${svg('close')}</button></li>`;
   const symbol=job.state==='needs-folder'?`<span class="file-symbol muted">${svg('folder')}</span>`:job.state==='done'?`<span class="file-symbol ok">${svg('check')}</span>`:job.state==='failed'?`<span class="file-symbol failed">${svg('alert')}</span>`:job.state==='cancelled'?`<span class="file-symbol muted">${svg('close')}</span>`:`<span class="file-symbol">${svg('box')}</span>`;
   const detail=job.state==='queued'?this.meta(job):esc(job.saving||job.detail||'');
   const action=job.state==='needs-folder'?`<div class="queue-pause-actions">${this.helpers.streaming()?`<button class="secondary" data-queue="zip" data-job="${job.id}">${svg('arrow')} Download as .zip</button>`:''}<button class="secondary" data-queue="folder" data-job="${job.id}">${svg('folder')} Choose folder &amp; retry</button></div>`:job.state==='queued'?`<button class="queue-x" data-queue="remove" data-job="${job.id}" aria-label="Remove ${name} from queue">${svg('close')}</button>`:job.outputs?.length?`${job.outputs.length>1?`<button class="secondary" data-queue="save-all" data-job="${job.id}"${job.saving?' disabled':''} aria-label="${folderAccess()?'Save all files to a folder':'Download all files as one ZIP'}">${svg(folderAccess()?'folder':'arrow')} ${folderAccess()?'Save all<span class="queue-wide"> to folder</span>':'Download<span class="queue-wide"> all as</span> .zip'}</button>`:''}<button class="secondary" data-queue="save" data-job="${job.id}" aria-expanded="${job.outputs.length>1?String(!!job.open):'false'}">${job.outputs.length===1?`${svg('arrow')} Save`:job.open?`${svg('up')} Hide files`:`${svg('down')} Show files`}</button>`:'';
@@ -186,6 +188,7 @@ export class ExtractionQueue {
   const place=this.destination?`${svg('folder')} ${esc(this.destination.name)}${!this.running?` <button class="quiet" data-queue="folder">${svg('folder')} Change</button>`:''}`:folderAccess()?`${svg('folder')} No folder chosen · single files go to Downloads, others wait here to be saved <button class="quiet" data-queue="folder">${svg('folder')} Choose folder</button>`:this.helpers.streaming()?`${svg('arrow')} Everything goes to Downloads; archives with several files arrive as one .zip`:`${svg('arrow')} Finished archives wait here; save each as one .zip`;
   this.host.innerHTML=`<div class="queue-head"><div><h2>Extracting</h2><span class="queue-count">${done} of ${counted} done</span></div><div class="queue-actions">${this.running?`<button class="danger" data-queue="cancel-all">${svg('close')} Cancel all</button>`:finished?`<button class="quiet" data-queue="clear">${svg('trash')} Clear finished</button>`:''}<button class="quiet" data-queue="add">${svg('plus')} Add archives</button>${start}</div></div><ol class="queue-list">${this.jobs.map(job=>this.row(job)).join('')}</ol><div class="queue-foot"><span class="queue-folder">${place}</span><dl><div><dt>Remaining</dt><dd>${size(remaining)}</dd></div><div><dt>Elapsed</dt><dd data-field="elapsed">${this.started?duration(((this.finishedAt||performance.now())-this.started)/1000):'—'}</dd></div></dl></div>`;
   for(const line of this.host.querySelectorAll<HTMLElement>('[data-more]')){const job=this.find(Number(line.dataset.more));if(job)loadOnScroll(line,()=>this.loadMore(job,line));}
+  if(this.activeLogo)this.host.querySelector('[data-loader]')?.append(this.activeLogo);
   this.renderActive();
  }
  private renderActive(){

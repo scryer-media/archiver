@@ -29,6 +29,39 @@ pub(super) fn execution(r: &Request) -> Result<ExecutionOptions, String> {
 pub fn create(r: &Request) -> Result<Value, String> {
     create_at(r, "/input")
 }
+
+// Emscripten cannot hard-link staged volumes. The worker owns a private /out
+// and only exposes its files once the entire operation has succeeded.
+#[cfg(target_os = "emscripten")]
+mod worker_output {
+    use par2_rs::{CreationOutput, OutputFile, Par2Error, Result};
+    use std::{fs::File, os::unix::fs::FileExt};
+
+    pub(super) struct Volumes;
+    struct Volume(File);
+
+    impl CreationOutput for Volumes {
+        fn create(&self, name: &str, _len: u64) -> Result<Box<dyn OutputFile>> {
+            let path = super::safe(name).map_err(|reason| Par2Error::UnsafeCreationOutput {
+                path: name.into(),
+                reason,
+            })?;
+            Ok(Box::new(Volume(File::create_new(path)?)))
+        }
+    }
+
+    impl OutputFile for Volume {
+        fn write_at(&self, offset: u64, data: &[u8]) -> Result<()> {
+            self.0.write_all_at(data, offset)?;
+            Ok(())
+        }
+
+        fn finish(self: Box<Self>) -> Result<()> {
+            Ok(())
+        }
+    }
+}
+
 pub fn create_at(r: &Request, base: &str) -> Result<Value, String> {
     if !r.password.is_empty() {
         return Err("Parity sets do not support password encryption".into());
@@ -55,12 +88,17 @@ pub fn create_at(r: &Request, base: &str) -> Result<Value, String> {
         .collect::<Result<_, String>>()?;
     if r.format == "par2" {
         let mut options = par2_rs::Par2CreatorOptions::with_output(
-            "/out/recovery.par2".into(),
+            "recovery.par2".into(),
             Some(base.into()),
             names.clone(),
         );
         options.block_sizing = par2_rs::BlockSizing::Bytes(block);
         options.memory_limit = Some(r.memory_budget()?);
+        #[cfg(target_os = "emscripten")]
+        {
+            // Multi-stripe plans otherwise hash the source on a separate OS thread.
+            options.read_strategy = par2_rs::ReadStrategy::Sequential;
+        }
         options.recovery_amount = if let Some(count) = r.recovery_blocks {
             par2_rs::RecoveryAmount::Count(count.try_into().map_err(err)?)
         } else {
@@ -74,9 +112,13 @@ pub fn create_at(r: &Request, base: &str) -> Result<Value, String> {
             "limited" => par2_rs::VolumeScheme::Limited,
             other => return Err(format!("Unsupported PAR2 volume layout: {other}")),
         };
-        let creator = par2_rs::Par2Creator::new(options);
+        let creator = par2_rs::Par2Creator::new(options).with_named_outputs();
         let plan = creator.plan().map_err(err)?;
-        let result = creator.create(&plan).map_err(err)?;
+        #[cfg(target_os = "emscripten")]
+        let output = worker_output::Volumes;
+        #[cfg(not(target_os = "emscripten"))]
+        let output = par2_rs::LocalFiles::new("/out");
+        let result = creator.create_to(&plan, &output).map_err(err)?;
         return Ok(
             json!({"message":format!("Created PAR2 set with {} recovery blocks",result.recovery_count),"recoveryBlocks":result.recovery_count}),
         );
