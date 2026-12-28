@@ -46,5 +46,10 @@ const files=workerData.inputs.map(({name,mtime,bytes},i)=>{
  file.slice=(start=0,end=file.size)=>Object.assign(slice(start,end),{syncBytes:bytes.subarray(start,end)});
  return file;
 });
+if (workerData.testDirectory) {
+ const {directory,stats}=await import('./test-directory.mjs').then(m=>m.createTestDirectory(workerData.testDirectory));
+ workerData.request.options.outputDirectory=directory;
+ self.postMessage=message=>parentPort.postMessage(message.progress?message:{...message,stats});
+}
 await import('../../engine/worker.ts');
 await self.onmessage({data:{...workerData.request,files}});

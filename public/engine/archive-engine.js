@@ -41,6 +41,22 @@ if (ENVIRONMENT_IS_NODE) {
 
 // --pre-jses are emitted after the Module integration code, so that they can
 // refer to Module (if they choose; they can also define Module)
+// include: direct-output.pre.js
+// Keep the normal synchronous ABI for all other consumers of this module.
+// Wrap the named syscalls before Emscripten builds its minified import table.
+if (Module["wrapDirectOutput"]) {
+  const wrap = Module["wrapDirectOutput"];
+  _fd_write = wrap(_fd_write, 29);
+  _fd_pwrite = wrap(_fd_pwrite, 29);
+  _fd_close = wrap(_fd_close, 29);
+  // POSIX syscalls return negative errno, unlike WASI's fd_* imports.
+  ___syscall_openat = wrap(___syscall_openat, -29);
+  ___syscall_mkdirat = wrap(___syscall_mkdirat, -29);
+  ___syscall_ftruncate64 = wrap(___syscall_ftruncate64, -29);
+  ___syscall_unlinkat = wrap(___syscall_unlinkat, -29);
+}
+
+// end include: direct-output.pre.js
 var programArgs = [];
 
 var thisProgram = "./this.program";

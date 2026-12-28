@@ -1,0 +1,39 @@
+// A deliberately asynchronous sink, including a failed second write.
+export function createTestDirectory(mode) {
+  const stats = {writes: 0, active: 0, peak: 0, aborted: 0, files: new Map()};
+  function directory(prefix) {
+    return {
+      async getDirectoryHandle(name, options) {
+        if (!options?.create) throw new DOMException('Missing', 'NotFoundError');
+        return directory(prefix + name + '/');
+      },
+      async getFileHandle(name, options) {
+        if (!options?.create && mode !== 'existing') throw new DOMException('Missing', 'NotFoundError');
+        return {async createWritable() {
+          let position = 0;
+          const parts = [];
+          return {
+            async seek(offset) { position = offset; },
+            async write(bytes) {
+              stats.peak = Math.max(stats.peak, ++stats.active);
+              try {
+                await new Promise(resolve => setTimeout(resolve, 1));
+                if (++stats.writes === 2 && mode === 'reject') throw Error('disk full');
+                parts.push({position, bytes: bytes.slice()});
+                position += bytes.length;
+              } finally { stats.active--; }
+            },
+            async truncate() {},
+            async close() {
+              if (stats.active) throw Error('commit overtook a pending write');
+              if (mode === 'commit') throw Error('commit failed');
+              stats.files.set(prefix + name, parts);
+            },
+            async abort() { stats.aborted++; },
+          };
+        }};
+      }
+    };
+  }
+  return {directory: directory(''), stats};
+}

@@ -1,16 +1,25 @@
+import type { JspiOutput } from './jspi-output';
+
 const CAPACITY=1024*1024;
 // Individual commit bounds cover the 100 GB validation target, not arbitrary sizes or a whole job.
 const INACTIVITY_TIMEOUT=120000,OPERATION_TIMEOUT=10*60*1000,COMMIT_TIMEOUT=6*60*60*1000;
 export class DirectOutput {
-  private shared:SharedArrayBuffer;
-  private state:Int32Array;
+  private shared?:SharedArrayBuffer;
+  private state?:Int32Array;
   private payload:Uint8Array;
-  private worker:Worker|MessagePort;
+  private worker?:Worker|MessagePort;
   private failure?: Error;
   count=0;
   writtenBytes=0;
   private pending?: {path:string;position:number;length:number};
-  private constructor(private module:any,bridge?:{shared:SharedArrayBuffer;port:MessagePort}) {
+  static suspending(module: any, output: JspiOutput) {
+    return new DirectOutput(module, undefined, output);
+  }
+  private constructor(private module:any,bridge?:{shared:SharedArrayBuffer;port:MessagePort},private jspi?: JspiOutput) {
+    if (jspi) {
+      this.payload = new Uint8Array(CAPACITY);
+      return;
+    }
     this.shared=bridge?.shared??new SharedArrayBuffer(16+CAPACITY);
     this.state=new Int32Array(this.shared,0,4);this.payload=new Uint8Array(this.shared,16);
     this.worker=bridge?.port??new Worker(new URL('./direct-output.worker.ts',import.meta.url),{type:'module'});
@@ -20,9 +29,10 @@ export class DirectOutput {
     const output=new DirectOutput(module);
     try{await new Promise<void>((resolve,reject)=>{
       const timer=setTimeout(()=>reject(new Error('Direct output worker did not initialize')),30000);
-      output.worker.onmessage=({data})=>{if(data.ready){clearTimeout(timer);resolve();}};
-      (output.worker as Worker).onerror=event=>{clearTimeout(timer);reject(new Error(event.message||'Direct output worker failed'));};
-      output.worker.postMessage({init:true,directory,shared:output.shared,progress,totals},progress?[progress]:[]);
+      const worker = output.worker as Worker;
+      worker.onmessage=({data})=>{if(data.ready){clearTimeout(timer);resolve();}};
+      worker.onerror=event=>{clearTimeout(timer);reject(new Error(event.message||'Direct output worker failed'));};
+      worker.postMessage({init:true,directory,shared:output.shared,progress,totals},progress?[progress]:[]);
     });return output;}catch(error){output.close();throw error;}
   }
   static downloadBridge(module:any,bridge:{shared:SharedArrayBuffer;port:MessagePort},totals?:{totalBytes:number;totalFiles:number}):DirectOutput{
@@ -37,6 +47,11 @@ export class DirectOutput {
   private call(op:string,path='',position=0,length=0):void{
     if(op!=='write')this.flush();
     if(this.failure)throw this.failure;
+    if (this.jspi) {
+      if (this.jspi.error) throw this.failure = this.jspi.error;
+      return this.jspi.enqueue(op, path, position, length, this.payload);
+    }
+    if (!this.state || !this.worker) throw new Error('Missing direct output worker');
     Atomics.store(this.state,0,0);Atomics.store(this.state,1,0);
     const started=performance.now(),limit=op==='close'||op==='finish'?COMMIT_TIMEOUT:OPERATION_TIMEOUT;
     let heartbeat=Atomics.load(this.state,2),lastActivity=started;
@@ -116,7 +131,7 @@ export class DirectOutput {
   }
   /** Modification time, in milliseconds, for an entry of a ZIP download. */
   setTime(path:string,ms:number):void{this.call('time',path,ms);}
-  get error():Error|undefined{return this.failure;}
-  finish():void{this.call('finish');}
-  close():void{if('terminate' in this.worker)this.worker.terminate();else this.worker.close();}
+  get error():Error|undefined{return this.failure??this.jspi?.error;}
+  finish():void|Promise<void>{this.call('finish');return this.jspi?.finish();}
+  close():void{if(!this.worker)return;if('terminate' in this.worker)this.worker.terminate();else this.worker.close();}
 }

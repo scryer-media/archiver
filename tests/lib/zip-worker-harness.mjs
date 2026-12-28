@@ -31,6 +31,16 @@ export async function runWorker(file,op,options={}){
  const result=messages.findLast(message=>message.error||message.files||message.entries);assert.ok(result,'Worker returned no result: '+JSON.stringify(messages.slice(-2)));return{result,chunks,closed,aborted,bytes:chunks.reduce((n,chunk)=>n+chunk.byteLength,0)};
 }
 
+export async function loadDirectorySink(){
+ const code=await source(resolve(root,'engine/directory-sink.ts'));
+ const exports={};
+ vm.runInNewContext(code,{exports,require(name){
+  assert.equal(name,'./destination');
+  return destination;
+ },performance,setTimeout,clearTimeout});
+ return exports;
+}
+
 async function runZipWorker(file,op,options){
  const inputs=await Promise.all((options.files??[file]).map(async f=>({
   name:f.name,mtime:f.lastModified,bytes:new Uint8Array(await f.arrayBuffer())
@@ -46,7 +56,9 @@ async function runZipWorker(file,op,options){
   bridge={shared,port:pair.port2};
   const self={postMessage(){}};
   const compiled=await source(resolve(root,'engine/direct-output.worker.ts'));
+  const directorySink=await loadDirectorySink();
   vm.runInNewContext(compiled,{exports:{},self,require(name){
+   if(name==='./directory-sink')return directorySink;
    if(name==='./destination')return destination;
    if(name==='./zip-stream')return {ZipStream:options.zipStream};
    throw Error(name);
@@ -59,7 +71,7 @@ async function runZipWorker(file,op,options){
  }};
  await compileWorker(resolve(root,'engine/worker.ts'));
  const worker=new Worker(new URL('./wasm-zip-worker.mjs',import.meta.url),{
-  workerData:{inputs,request,workerSources,virtualInput:options.virtualInput},transferList:bridge?[bridge.port]:[]
+  workerData:{inputs,request,workerSources,virtualInput:options.virtualInput,testDirectory:options.testDirectory},transferList:bridge?[bridge.port]:[]
  });
  try{
   const result=await new Promise((resolve,reject)=>{
