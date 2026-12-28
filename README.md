@@ -55,4 +55,4 @@ Found a bug or an archive that won't open? [Open an issue](https://github.com/sc
 
 ## License
 
-[Apache-2.0](LICENSE). Third-party license texts are in `engine/licenses/`. The RAR reader is based on unRAR, whose license allows extracting RAR files but not creating them.
+[Apache-2.0](LICENSE). The RAR reader is based on unRAR, whose license allows extracting RAR files but not creating them.
