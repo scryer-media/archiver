@@ -4,6 +4,7 @@ import type { ArchiveEntry, EntryMetadata } from './client';
 import { publicationPolicy } from './publication';
 import { installIoProgress } from './io-progress';
 import { mountInputs, protectMemoryDirectories } from './input';
+import { engineAssets } from './wasm-variant.ts';
 import { DiskVolume } from './opfs';
 import { DirectOutput } from './direct-output';
 import { JspiOutput, supportsJspi } from './jspi-output';
@@ -33,14 +34,13 @@ self.onmessage = async ({ data }) => {
     if (new Set(names).size !== files.length) throw new Error('Input paths must be unique');
     if (names.some(name => !name || name.startsWith('/') || /[\\\0:]/.test(name) || name.split('/').some(part => !part || part === '.' || part === '..'))) throw new Error('Unsafe input path');
     self.postMessage({ progress: { phase: 'loading', message: 'Loading local WebAssembly engine' } });
-    const version = import.meta.env.VITE_NATIVE_ENGINE_VERSION;
-    const runtimeName = import.meta.env.PROD ? `archive-engine-${version}.js` : 'archive-engine.js';
-    const runtimeUrl = new URL('/engine/' + runtimeName, self.location.origin).href;
+    const assets = engineAssets(import.meta.env.PROD ? import.meta.env.VITE_NATIVE_ENGINE_VERSION : undefined);
+    const runtimeUrl = new URL(assets.script, self.location.origin).href;
     const { default: createModule } = await import(/* @vite-ignore */ runtimeUrl);
     if (op === 'extract' && options.outputDirectory && supportsJspi()) {
       jspi = new JspiOutput(options.outputDirectory, data.progressPort);
     }
-    const module = await createModule({ wrapDirectOutput: jspi?.wrap, locateFile: (name: string) => '/engine/' + (import.meta.env.PROD && name.endsWith('.wasm') ? `archive_engine-${version}.wasm` : name), print: () => {}, printErr: (line:string) => { if (!import.meta.env.PROD) console.error('[engine]', line); } });
+    const module = await createModule({ wrapDirectOutput: jspi?.wrap, locateFile: assets.locateFile, print: () => {}, printErr: (line:string) => { if (!import.meta.env.PROD) console.error('[engine]', line); } });
     // An older cached loader cannot drain commands at syscall boundaries.
     if (jspi && !jspi.installed) jspi = undefined;
     // File-backed WORKERFS reads original input lazily. All mutations, copies,

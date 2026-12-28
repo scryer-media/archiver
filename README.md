@@ -39,7 +39,7 @@ npm run check   # type check and tests
 npm run build   # production build in dist/
 ```
 
-The archive engine is Rust compiled to WebAssembly and requires a browser with SIMD128 support. A prebuilt copy is committed in `public/engine/`. To rebuild it after changing `engine/`, install Rust with the `wasm32-unknown-emscripten` target, Emscripten and Binaryen (`wasm-opt`), then run:
+The archive engine is Rust compiled to WebAssembly. Archiver selects the SIMD128 build when supported and the scalar build otherwise. The offline installer caches the selected build and the shared loader. Both builds are committed in `public/engine/`. To rebuild it after changing `engine/`, install Rust with the `wasm32-unknown-emscripten` target, Emscripten and Binaryen (`wasm-opt`), then run:
 
 ```sh
 sh engine/build.sh

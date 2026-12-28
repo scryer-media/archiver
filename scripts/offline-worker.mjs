@@ -1,9 +1,11 @@
+import { simdProbe } from '../engine/wasm-variant.ts';
+
 export function offlineWorkerSource(cache, assets) {
  return String.raw`
 const CACHE=${JSON.stringify(cache)}, ASSETS=${JSON.stringify(assets)};
 const PREFIX='scryer-archive-', STATE='archive-offline-active-v1', STATE_KEY='/__offline_active__', COMPLETE='/__offline_complete__';
 const STATIC=new Map(ASSETS.map(asset=>[asset.path,asset]));
-const hashed=path=>/^\/assets\/[^/]+-[\w-]{8,}\.(?:js|css)$/.test(path)||/^\/engine\/(?:archive-engine-|archive_engine-)[a-f0-9]{20}\.(?:js|wasm)$/.test(path);
+const hashed=path=>/^\/assets\/[^/]+-[\w-]{8,}\.(?:js|css)$/.test(path)||/^\/engine\/(?:archive-engine-|archive_engine-)(?:scalar-)?[a-f0-9]{20}\.(?:js|wasm)$/.test(path);
 const CLOUDFLARE_SCRIPT=/<script>\(function\(\)\{function c\(\)\{[\s\S]*?__CF\$cv\$params[\s\S]*?<\/script>/g;
 async function state(){try{return await(await(await caches.open(STATE)).match(STATE_KEY)).json()}catch{return {}}}
 async function checked(asset){
@@ -23,7 +25,12 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(CACHE),complete=await cache.match(COMPLETE);
  if(complete&&await complete.text()===CACHE)return;
  try{
-  for(const asset of ASSETS)await cache.put(asset.path,await checked(asset));
+  const scalar=!WebAssembly.validate(new Uint8Array(${JSON.stringify(simdProbe)}));
+  for(const asset of ASSETS){
+   // Cache the shared loader and only the selected Wasm. Both variants stay in the integrity manifest.
+   if(asset.path.startsWith('/engine/archive_engine-')&&asset.path.includes('-scalar-')!==scalar)continue;
+   await cache.put(asset.path,await checked(asset));
+  }
   await cache.put(COMPLETE,new Response(CACHE));
  }catch(error){await caches.delete(CACHE);throw error;}
  // No automatic skipWaiting: the page asks for it once it has no work in progress.

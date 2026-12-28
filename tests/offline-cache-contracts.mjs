@@ -20,7 +20,7 @@ async function fetchAsset(request){if(offline)throw Error('Network offline');cal
 const hex=bytes=>createHash('sha256').update(bytes).digest('hex');
 function cohort(letter){const path='/assets/index-'+letter.repeat(8)+'.js',body='window.cohort='+JSON.stringify(letter),html='<script type="module" crossorigin src="'+path+'"></script>';
  const bodies=new Map([['/index.html',html],[path,body],['/download-sw.js','download-'+letter]]),assets=[{path:'/',sha256:hex(html)},...[...bodies].map(([path,body])=>({path,sha256:hex(body)}))];return {name:'scryer-archive-'+letter,path,body,html,bodies,assets};}
-function worker(cohort){const handlers={};vm.runInNewContext(offlineWorkerSource(cohort.name,cohort.assets),{self:{location:{origin},addEventListener:(name,fn)=>handlers[name]=fn},caches,fetch:fetchAsset,Request,Response,URL,crypto:webcrypto,Uint8Array,Array,Map,Promise,Error,JSON});
+function worker(cohort,wasm=WebAssembly){const handlers={};vm.runInNewContext(offlineWorkerSource(cohort.name,cohort.assets),{self:{location:{origin},addEventListener:(name,fn)=>handlers[name]=fn},caches,fetch:fetchAsset,Request,Response,URL,crypto:webcrypto,WebAssembly:wasm,Uint8Array,Array,Map,Promise,Error,JSON});
  const event=async name=>{let pending;handlers[name]({waitUntil:promise=>pending=promise});await pending;};return {install:()=>event('install'),activate:()=>event('activate'),async request(path,mode){let response;const request=new Request(url(path),{headers:{Origin:origin}});handlers.fetch({request:{...request,url:request.url,method:'GET',headers:request.headers,mode:mode||'cors'},respondWith:promise=>response=promise});return response;}};}
 const A=cohort('A'),a=worker(A);network=A.bodies;await a.install();await a.activate();
 const cachedA=await caches.open(A.name);assert.equal(await cachedA.match(new Request(url(A.path),{headers:{Origin:origin}})),undefined,'Original default match must reproduce the Origin variant miss');
@@ -39,4 +39,22 @@ const D=cohort('D'),d=worker(D);network=new Map(D.bodies);network.set('/index.ht
 network=B.bodies;const rolledBack=worker(B),networkBefore=calls.length;await rolledBack.install();assert.equal(calls.length,networkBefore);await rolledBack.activate();
 const E=cohort('E'),e=worker(E);network=E.bodies;await e.install();await e.activate();assert.deepEqual((await caches.keys()).filter(key=>key.startsWith('scryer-archive-')),[B.name,E.name],'Track actual active predecessor across rollback');
 stores.clear();network=A.bodies;await a.install();await a.activate();await caches.delete("archive-offline-active-v1");network=Waiting.bodies;await waiting.install();network=B.bodies;await b.install();await b.activate();assert.deepEqual((await caches.keys()).filter(key=>key.startsWith("scryer-archive-")),[A.name,B.name],"Legacy bootstrap retains oldest active cache, not abandoned waiting cache");
+for(const simd of [true,false]){
+ const build=cohort(simd?'S':'T'),version='1'.repeat(20);
+ const loader='/engine/archive-engine-'+version+'.js';
+ const engines=['/engine/archive_engine-'+version+'.wasm','/engine/archive_engine-scalar-'+version+'.wasm'];
+ for(const path of [loader,...engines]){
+  build.bodies.set(path,path);
+  build.assets.push({path,sha256:hex(path)});
+ }
+ network=build.bodies;
+ const client=worker(build,{validate:bytes=>simd&&WebAssembly.validate(bytes)});
+ await client.install();
+ const cache=await caches.open(build.name);
+ assert.ok(await cache.match(loader,{ignoreVary:true}));
+ assert.equal(await cache.match(engines[simd?1:0],{ignoreVary:true}),undefined);
+ offline=true;
+ assert.equal(await(await client.request(engines[simd?0:1])).text(),engines[simd?0:1]);
+ offline=false;
+}
 console.log('Offline cache contracts passed: Origin Vary, reload/integrity, atomic failed install, old HTML hash across activation, previous active selection, offline hits and bounded two-cohort rollback');

@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+export const engineFiles = ['archive-engine.js', 'archive_engine.wasm', 'archive_engine-scalar.wasm'];
 export function engineVersion(directory) {
-  return createHash('sha256').update(readFileSync(resolve(directory, 'archive-engine.js'))).update(readFileSync(resolve(directory, 'archive_engine.wasm'))).digest('hex').slice(0, 20);
+  const hash = createHash('sha256');
+  for (const name of engineFiles) hash.update(readFileSync(resolve(directory, name)));
+  return hash.digest('hex').slice(0, 20);
 }
