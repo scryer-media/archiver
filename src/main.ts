@@ -6,7 +6,7 @@ import '@fontsource-variable/fira-code';
 import './style.css';
 import './dark.css';
 import './workflows.css';
-import {svg,fileIcon} from './icons';
+import {svg,fileIcon,loaderLogo} from './icons';
 import {canPickFolder,canCopy,canAddFolder,canDrop,tabCapacity} from './browser';
 import {loadOnScroll,moreLine} from './scroll-more';
 import { ArchiveEngine, zipDownloadName } from './tool-engine';
@@ -51,14 +51,6 @@ let entryEngine:ArchiveEngine|undefined;
 const releaseEntryEngine=()=>{void entryEngine?.dispose();entryEngine=undefined;};
 // One entry at a time: the entry engine runs a single extraction.
 let entryChain=Promise.resolve();
-const loaderLogos=['01-trace','02-unpack','03-glint','04-compress'] as const;
-function loaderLogo(){
- const variant=loaderLogos[crypto.getRandomValues(new Uint8Array(1))[0]%loaderLogos.length];
- const logo=document.createElement('picture');
- logo.className='loader-logo';
- logo.innerHTML=`<source media="(prefers-reduced-motion: reduce)" srcset="/icon.svg"><img src="/brand/loaders/${variant}.webp" width="28" height="28" alt="">`;
- return logo;
-}
 function downloadEntry(button:HTMLButtonElement){
  const entry=listedEntries?.[Number(button.dataset.entry)] as ArchiveEntry|undefined;
  if(!entry||entry.isDirectory||entry.isLink||busy||saving||button.classList.contains('working'))return;
@@ -88,8 +80,17 @@ function showExpansion(pause:ExpansionPause|undefined){
 const onScreenEngine=()=>{const created=new ArchiveEngine(updateProgress);created.onExpansion=askExpansion(showExpansion);return created;};
 let engine=onScreenEngine();
 function updateProgress(progress:ProgressSample){if(!busy)return;tracker.update(progress,performance.now());renderProgress();}
-function startProgress(){activeStreamOutput=false;tracker.start(performance.now());lastAnnouncement=0;lastPhase='';renderProgress();if(progressTimer)clearInterval(progressTimer);progressTimer=setInterval(renderProgress,1000);}
-function stopProgress(){if(progressTimer)clearInterval(progressTimer);progressTimer=undefined;}
+function startProgress(){
+ stopProgress();
+ $('#phase').before(loaderLogo());
+ activeStreamOutput=false;tracker.start(performance.now());lastAnnouncement=0;lastPhase='';renderProgress();
+ progressTimer=setInterval(renderProgress,1000);
+}
+function stopProgress(){
+ if(progressTimer)clearInterval(progressTimer);
+ progressTimer=undefined;
+ $('#operation').querySelector('.loader-logo')?.remove();
+}
 function renderProgress(){
  const now=performance.now(),view=tracker.view(now),sample=view.sample,bar=$('#progress') as HTMLProgressElement;
  $('#phase').textContent=sample.message;

@@ -1,4 +1,4 @@
-import {svg} from './icons';
+import {svg,loaderLogo} from './icons';
 import {sniffFiles,recommendForFormat,type Detection} from './sniffer';
 import {unknownDetection} from './sniffer/model';
 import type {FileCreateOptions} from '../engine/client';
@@ -26,6 +26,7 @@ export class CreationSettings {
  private page=0;
  private query='';
  private inspecting=false;
+ private inspectionLogo?:HTMLPictureElement;
  private completed=0;
  private skipped=false;
  private pending:Promise<void>=Promise.resolve();
@@ -55,6 +56,7 @@ export class CreationSettings {
  includedDirectories(directories:string[]){return directories.filter(name=>!this.directoryReason(name));}
  setFiles(files:File[]){
   this.abort?.abort();this.abort=new AbortController();const generation=++this.generation;
+  this.inspectionLogo=files.length?loaderLogo():undefined;
   this.files=[...files];this.reasons.clear();this.detections=[];this.page=0;this.query='';this.inspecting=files.length>0;this.completed=0;this.skipped=false;const names=new Set(files.map(file=>file.webkitRelativePath||file.name));
   for(const name of this.overrides.keys())if(!names.has(name.slice(name.indexOf(':')+1)))this.overrides.delete(name);
   for(const set of [this.dropped,this.kept])for(const name of set)if(!names.has(name))set.delete(name);
@@ -91,7 +93,11 @@ export class CreationSettings {
  private effective(index:number){const auto=this.recommendation(index),file=this.files[index];return this.normalize(this.advanced?{...auto,...this.overrides.get(this.format+':'+(file.webkitRelativePath||file.name))}:auto);}
  private render(){
   this.host.replaceChildren();
-  if(this.inspecting||this.skipped||this.advanced){const row=document.createElement('div');row.className='inspection-row';const state=document.createElement('p');state.className='inspection-status';state.setAttribute('role','status');state.textContent=this.status();row.append(state);this.host.append(row);}
+  if(!this.inspecting)this.inspectionLogo=undefined;
+  if(this.inspecting||this.skipped||this.advanced){const row=document.createElement('div');row.className='inspection-row';const state=document.createElement('p');state.className='inspection-status';state.setAttribute('role','status');state.textContent=this.status();
+   if(this.inspectionLogo)row.append(this.inspectionLogo);
+   row.append(state);this.host.append(row);
+  }
   if(!this.advanced)return;
   const search=document.createElement('input');search.type='search';search.placeholder='Find a file';search.setAttribute('aria-label','Find a file');search.value=this.query;search.className='file-settings-search';search.oninput=()=>{this.query=search.value;this.page=0;const cursor=search.selectionStart;this.render();const next=this.host.querySelector<HTMLInputElement>('.file-settings-search');next?.focus();if(cursor!==null)next?.setSelectionRange(cursor,cursor);};this.host.append(search);
   const matches=this.files.map((_file,index)=>index).filter(index=>(this.files[index].webkitRelativePath||this.files[index].name).toLocaleLowerCase().includes(this.query.toLocaleLowerCase()));
