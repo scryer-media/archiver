@@ -9,15 +9,15 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 unicode-normalization = "=0.1.26"
 sevenz-turbo = { version = "=0.31.9", default-features = false, features = ["aes256", "compress", "native-crypto", "ppmd", "bzip2", "mzstd", "deflate", "lz4", "mbrotli"] }
-unrar-rs = { version = "=0.16.15", default-features = false, features = ["crypto-rust"] }
-par2-rs = { version = "=0.15.5", default-features = false, features = ["crypto-rust"] }
-par3-rs = "=0.9.4"
-lzma-stream = { package = "lzma-turbo", version = "=0.12.5", default-features = false, features = ["std", "xz", "enc", "native-crypto"] }
-bzip2-turbo = "=0.2.4"
+unrar-rs = { version = "=0.16.16", default-features = false, features = ["crypto-rust"] }
+par2-rs = { version = "=0.15.6", default-features = false, features = ["crypto-rust"] }
+par3-rs = "=0.9.5"
+lzma-stream = { package = "lzma-turbo", version = "=0.12.6", default-features = false, features = ["std", "xz", "enc", "native-crypto"] }
+bzip2-turbo = "=0.2.5"
 mzstd = { version = "=0.2.20", default-features = false, features = ["std", "compression", "decompression"] }
 mbrotli = { version = "=0.5.23", default-features = false, features = ["std", "compression", "decompression"] }
-lz4_flex = "=1.0.0"
-flate2 = { version = "=1.1.11", features = ["zlib-rs"] }
+lz4_flex = "=1.0.1"
+flate2 = { version = "=1.2.0", features = ["zlib-rs"] }
 lamfold = { version = "=0.2.0", default-features = false, features = ["std"] }
 lamfold-iso = { version = "=0.2.0", default-features = false, features = ["std", "zisofs"] }
 lamfold-udf = { version = "=0.2.0", default-features = false, features = ["std"] }
