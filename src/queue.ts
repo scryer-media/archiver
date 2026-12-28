@@ -3,6 +3,7 @@ import {loadOnScroll,moreLine} from './scroll-more';
 import type {ExtractionOptions} from '../engine/client';
 import {ArchiveEngine,zipDownloadName} from './tool-engine';
 import {downloadZip} from './zip-download';
+import {saveToNewFolder} from './folder-save';
 import {ProgressTracker,duration,type ProgressSample} from './progress';
 import {recoveryName,archiveStem,type ArchiveGroup} from './archive-groups';
 import {isOutputLimited} from '../engine/output-budget';
@@ -18,7 +19,6 @@ interface Job extends ArchiveGroup {destination?:FileSystemDirectoryHandle;deliv
 interface Helpers {isArchive:(name:string)=>boolean;svg:(name:string)=>string;esc:(text:string)=>string;size:(bytes:number)=>string;canStart:()=>boolean;notice:(message:string,error?:boolean)=>void;addArchives:()=>void;save:(file:Output)=>void;streaming:()=>boolean}
 const folderAccess=canPickFolder;
 const PAGE=200;
-const safePath=(name:string)=>{const parts=name.split('/');if(!name||name.startsWith('/')||/[\\\0:]/.test(name)||parts.some(part=>!part||part==='.'||part==='..'))throw new Error('Unsafe output path: '+name);return parts;};
 
 /** Extracts archive sets one after another. With a chosen folder everything goes there. Without one, an archive holding one file goes to Downloads. One holding several is kept in this tab when it fits, and one too large for the tab waits for a folder; where the browser cannot write to a folder it downloads as one ZIP instead. */
 export class ExtractionQueue {
@@ -109,9 +109,10 @@ export class ExtractionQueue {
   if(folderAccess()){job.state='needs-folder';job.detail=reason+(this.helpers.streaming()?' Download it as one .zip, or choose a folder to extract it into.':' Choose a folder to extract it into.');}
   else{job.state='failed';job.detail=reason+' This browser can’t write to a folder, so open Archiver in one that can, such as Chrome or Edge.';}
  }
- /** Writes a finished in-tab job's files into a new subfolder of a folder the user picks; without folder access, downloads them one by one. */
+ /** Writes a finished in-tab job's files into a new subfolder of a folder the user picks; without folder access, downloads them as one ZIP. */
  private async saveAll(job:Job){
   const outputs=job.outputs!;
+  job.saving='Preparing…';this.render();
   if(!folderAccess()){
    const name=zipDownloadName(job.files);
    try{await downloadZip(name,outputs,job.directories??[],{streaming:this.helpers.streaming(),save:this.helpers.save,progress:(done,total)=>{job.saving=`Packing ${done} of ${total}…`;this.render();}});job.detail=`Sent to Downloads as ${name}`;}
@@ -119,17 +120,9 @@ export class ExtractionQueue {
    job.saving=undefined;this.render();return;
   }
   let parent:FileSystemDirectoryHandle;
-  try{parent=await (window as any).showDirectoryPicker({mode:'readwrite'});}catch(error){if((error as Error).name!=='AbortError')this.helpers.notice((error as Error).message,true);return;}
+  try{parent=await (window as any).showDirectoryPicker({mode:'readwrite'});}catch(error){job.saving=undefined;if((error as Error).name!=='AbortError')this.helpers.notice((error as Error).message,true);this.render();return;}
   try{
-   const stem=archiveStem(job.name)||'archive';let name=stem;
-   for(let attempt=2;;attempt++){try{await parent.getDirectoryHandle(name);name=`${stem} (${attempt})`;}catch(error){if((error as Error).name==='NotFoundError')break;throw error;}}
-   const root=await parent.getDirectoryHandle(name,{create:true}),folders=new Map<string,FileSystemDirectoryHandle>([['',root]]);
-   const folder=async(parts:string[])=>{let path='',handle=root;for(const part of parts){path+=(path?'/':'')+part;let next=folders.get(path);if(!next){next=await handle.getDirectoryHandle(part,{create:true});folders.set(path,next);}handle=next;}return handle;};
-   for(const [index,file] of outputs.entries()){
-    job.saving=`Saving ${index+1} of ${outputs.length}…`;this.render();
-    const parts=safePath(file.name),handle=await (await folder(parts.slice(0,-1))).getFileHandle(parts.at(-1)!,{create:true});
-    await file.blob.stream().pipeTo(await handle.createWritable());
-   }
+   const name=await saveToNewFolder(parent,archiveStem(job.name)||'archive',outputs,job.directories??[],index=>{job.saving=`Saving ${index+1} of ${outputs.length}…`;this.render();});
    job.saving=undefined;job.detail=`${outputs.length} files saved to ${parent.name}/${name}`;
   }catch(error){job.saving=undefined;this.helpers.notice(`Saving ${job.name} stopped: ${(error as Error).message}`,true);}
   this.render();
@@ -148,8 +141,9 @@ export class ExtractionQueue {
   this.render();
  }
  private clearFinished(){
-  for(const job of this.jobs)if(job.engine&&job.state!=='queued'&&job.state!=='active'){void job.engine.dispose();job.engine=undefined;job.outputs=undefined;}
-  this.jobs=this.jobs.filter(job=>job.state==='queued'||job.state==='active'||job.state==='needs-folder');this.render();
+  // A job still being saved reads from the storage that clearing would delete.
+  for(const job of this.jobs)if(job.engine&&!job.saving&&job.state!=='queued'&&job.state!=='active'){void job.engine.dispose();job.engine=undefined;job.outputs=undefined;}
+  this.jobs=this.jobs.filter(job=>job.saving||job.state==='queued'||job.state==='active'||job.state==='needs-folder');this.render();
  }
  private meta(job:Job){const {size}=this.helpers;const parts=[size(job.size)];if(job.volumes>1)parts.push(`${job.volumes} parts`);if(job.recovery)parts.push(`${job.recovery} recovery`);return parts.join(' · ');}
  private files(job:Job){

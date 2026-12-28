@@ -17,7 +17,9 @@ pub fn run(request: &Request) -> Result<Value, String> {
     if request.op == "create" {
         return create(request);
     }
-    let path = request.paths.first().ok_or("No TAR input")?;
+    let [path] = request.paths.as_slice() else {
+        return Err("Select a single TAR archive".into());
+    };
     let mut inventory = inventory(path)?;
     let members: Vec<_> = inventory.iter().map(|e| e.member.clone()).collect();
     let has_links = members.iter().any(|m| m.link.is_some());
@@ -172,6 +174,16 @@ mod tests {
     impl Drop for Temporary {
         fn drop(&mut self) {
             let _ = fs::remove_file(&self.0);
+        }
+    }
+    #[test]
+    fn refuses_several_archives_instead_of_reading_the_first() {
+        for op in ["list", "extract"] {
+            let request = serde_json::from_value(
+                json!({"op":op,"format":"tar","paths":["/input/a.tar","/input/b.tar"]}),
+            )
+            .unwrap();
+            assert_eq!(run(&request).unwrap_err(), "Select a single TAR archive");
         }
     }
     #[test]

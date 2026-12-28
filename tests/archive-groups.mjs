@@ -8,6 +8,17 @@ const groups=groupArchives([file('Beta.zip',5),file('Alpha.part10.rar'),file('Al
 assert.deepEqual(groups.map(group=>group.name),['Alpha.part1.rar','Beta.zip','Gamma.7z.001'],'one job per set; recovery-only sets dropped');
 assert.deepEqual(groups[0].files.map(item=>item.name),['Alpha.part1.rar','Alpha.part2.rar','Alpha.part10.rar','Alpha.par2','Alpha.vol0+1.par2'],'volumes in numeric order, recovery last');
 assert.equal(groups[0].volumes,3);assert.equal(groups[0].recovery,2);assert.equal(groups[1].size,5);
+const names=files=>groupArchives(files,archive).map(group=>group.files.map(item=>(item.webkitRelativePath||item.name)));
+const inside=(folder,name)=>({name,size:1,webkitRelativePath:folder+'/'+name});
+assert.deepEqual(names([file('x.zip'),file('x.7z'),file('x.tar.gz')]),[['x.7z'],['x.tar.gz'],['x.zip']],'one name in several formats is several archives');
+assert.deepEqual(names([inside('a','x.zip'),inside('b','x.zip')]),[['a/x.zip'],['b/x.zip']],'one name in several folders is several archives');
+assert.deepEqual(names([inside('a','x.part1.rar'),inside('b','x.part2.rar')]),[['a/x.part1.rar','b/x.part2.rar']],'one set spread over folders stays one archive');
+assert.deepEqual(names([file('x.zip'),file('x.7z'),file('x.zip.par2'),file('x.zip.vol0+1.par2')]),[['x.7z'],['x.zip','x.zip.par2','x.zip.vol0+1.par2']],'recovery follows the archive it names');
+assert.deepEqual(names([file('x.zip'),file('x.7z'),file('x.par2')]),[['x.7z','x.zip','x.par2']],'recovery that names neither keeps them together');
+assert.deepEqual(names([file('x.exe'),file('x.r00'),file('x.r01')]).length,1,'an old self-extracting RAR set is one archive');
+assert.deepEqual(names([file('x.zip'),file('x.z01')]).length,1,'a split ZIP is one archive');
+assert.deepEqual(names([file('x.001'),file('X.002'),file('x.003')]).length,1,'a plain split set is one archive');
+assert.deepEqual(names([file('x.zip'),file('x.7z.001'),file('x.7z.002'),file('x.7z.001.par2')]).map(set=>set.length),[3,1],'recovery named after a volume');
 console.log(JSON.stringify({status:'PASS',groups:groups.length}));
 // PAR2 sets are named after the archive a split set makes up.
 for(const [name,set] of [['Movie.part01.rar','Movie.rar'],['Movie.part12.rar','Movie.rar'],['Movie.rar','Movie.rar'],['Movie.r00','Movie.rar'],['Movie.7z.001','Movie.7z'],['Movie.zip.002','Movie.zip'],['Movie.z01','Movie.zip'],['Movie.7z','Movie.7z'],['notes.bin','notes.bin'],['Movie.part01.exe','Movie.rar']])assert.equal(volumeSetName(name),set,name);

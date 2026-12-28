@@ -210,6 +210,17 @@ fn safe(name: &str) -> Result<std::path::PathBuf, String> {
     }
     Ok(Path::new("/out").join(relative))
 }
+/// Where a repair writes its copy of an input: the same path below `/out`, so inputs that share a
+/// file name in different folders stay apart.
+fn repair_output(input: &str) -> Result<std::path::PathBuf, String> {
+    safe(input.strip_prefix("/input/").ok_or("Invalid input path")?)
+}
+fn copy_for_repair(input: &str) -> Result<std::path::PathBuf, String> {
+    let output = repair_output(input)?;
+    fs::create_dir_all(output.parent().ok_or("Invalid output path")?).map_err(err)?;
+    fs::copy(input, &output).map_err(err)?;
+    Ok(output)
+}
 fn publication_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Vec<String>, String> {
     let mut published = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -488,14 +499,7 @@ fn run(r: Request) -> Result<Value, String> {
                 )
                 .map_err(err)?
                 .ok_or("No recovery record in this RAR volume")?;
-                let dest = safe(
-                    Path::new(path)
-                        .file_name()
-                        .unwrap()
-                        .to_str()
-                        .ok_or("Invalid name")?,
-                )?;
-                fs::copy(path, &dest).map_err(err)?;
+                let dest = copy_for_repair(path)?;
                 let mut out = fs::OpenOptions::new().write(true).open(dest).map_err(err)?;
                 repair.write_in_place(&mut out).map_err(err)?;
                 count += repair.patches.len();
@@ -519,11 +523,7 @@ fn run(r: Request) -> Result<Value, String> {
         options.memory_limit = Some(memory_budget);
         for path in &r.paths {
             if r.op == "repair" && !path.to_lowercase().ends_with(".par2") {
-                let relative = path.strip_prefix("/input/").ok_or("Invalid input path")?;
-                let destination = safe(relative)?;
-                fs::create_dir_all(destination.parent().ok_or("Invalid output path")?)
-                    .map_err(err)?;
-                fs::copy(path, destination).map_err(err)?;
+                copy_for_repair(path)?;
             }
         }
         let result = par2_rs::Par2Repairer::new(options)
@@ -690,7 +690,7 @@ fn run(r: Request) -> Result<Value, String> {
                     .or(entry.unpacked_size)
                     .ok_or("Link target declares no bounded size")?;
                 if size > 16 * 1024 {
-                    return Err("Archive link target exceeds16KiB limit".into());
+                    return Err("Archive link target exceeds the 16 KiB limit".into());
                 }
                 declared_targets = declared_targets
                     .checked_add(size)
@@ -1192,6 +1192,16 @@ mod tests {
     use std::io::Write;
     fn request(value: Value) -> Request {
         serde_json::from_value(value).unwrap()
+    }
+    #[test]
+    fn repair_keeps_inputs_with_the_same_name_apart() {
+        let first = repair_output("/input/one/disc.rar").unwrap();
+        let second = repair_output("/input/two/disc.rar").unwrap();
+        assert_eq!(first, Path::new("/out/one/disc.rar"));
+        assert_eq!(second, Path::new("/out/two/disc.rar"));
+        for path in ["/other/a.rar", "/input/../a.rar", "/input/.work/a.rar"] {
+            assert!(repair_output(path).is_err(), "accepted {path}");
+        }
     }
     #[test]
     fn rejects_unsupported_commands_and_unmounted_or_aliased_paths() {

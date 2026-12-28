@@ -26,12 +26,34 @@ export function recoverySetName(paths:string[]){
 }
 
 export interface ArchiveGroup {name:string;files:File[];volumes:number;recovery:number;size:number}
+const folderOf=(file:File)=>(file.webkitRelativePath||'').split('/').slice(0,-1).join('/');
+/**
+ * Files that share a stem, one list per archive: photos.zip and photos.7z are two archives, and so are two files
+ * both called photos.zip in different folders. Recovery files go with the archive they are named after; when one
+ * does not say which of several it protects, the files stay together so the recovery check can see all of them.
+ */
+function separate(set:File[]):File[][]{
+ const data=set.filter(file=>!recoveryName(file.name)),names=data.map(file=>file.name.toLowerCase());
+ const byFolder=new Set(names).size<names.length;
+ // An old-style self-extracting RAR set is movie.exe, movie.r00, movie.r01.
+ const rar=names.some(name=>/\.r\d\d$/.test(name));
+ const key=(file:File,name:string)=>{const whole=volumeSetName(name.toLowerCase()).replace(/\.\d{3}$/,'');return (byFolder?folderOf(file)+'/':'')+(rar?whole.replace(/\.exe$/,'.rar'):whole);};
+ const archives=new Map<string,File[]>();
+ for(const file of data){const name=key(file,file.name),files=archives.get(name);if(files)files.push(file);else archives.set(name,[file]);}
+ if(archives.size<2)return [set];
+ for(const file of set)if(recoveryName(file.name)){
+  const base=file.name.replace(/\.(par2|par3|rev)$/i,'').replace(/\.vol\d+[+-]\d+$/i,''),owner=archives.get(key(file,base));
+  if(!owner)return [set];
+  owner.push(file);
+ }
+ return [...archives.values()];
+}
 /** One group per archive set; recovery files join the set they protect and never form a job on their own. */
 export function groupArchives(files:File[],isArchive:(name:string)=>boolean):ArchiveGroup[]{
  const sets=new Map<string,File[]>();
  for(const file of files){const key=archiveStem(file.name);const set=sets.get(key);if(set)set.push(file);else sets.set(key,[file]);}
  const groups:ArchiveGroup[]=[];
- for(const set of sets.values()){
+ for(const set of [...sets.values()].flatMap(separate)){
   const data=set.filter(file=>!recoveryName(file.name)).sort((a,b)=>Number(isArchive(b.name))-Number(isArchive(a.name))||volumeOrder(a,b));
   if(!data.length)continue;
   const recovery=set.length-data.length;
