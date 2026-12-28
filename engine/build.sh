@@ -2,12 +2,27 @@
 set -eu
 cd "$(dirname "$0")"
 export RUSTC="$(rustup which rustc)"
-mkdir -p ../public/engine
+# direct-output.pre.js names functions that Emscripten generates, so the loader is only known to
+# match it for one version. After an update, record the new version there and refresh the third-party notices.
+expected=$(cat emscripten-version)
+actual=$(emcc -dumpversion)
+if [ "${actual%-git}" != "$expected" ]; then
+ echo "Emscripten $expected is required (engine/emscripten-version); found $actual" >&2
+ exit 1
+fi
+# Both variants are finished and checked here first, so a failed build never leaves
+# public/engine with a loader and Wasm files from different builds.
+mkdir -p ../public/engine target
+staging=$(mktemp -d target/engine-staging.XXXXXX)
+trap 'rm -rf "$staging"' EXIT
 build_engine() {
  suffix=$1
  export RUSTFLAGS="--remap-path-prefix=$HOME=/workspace -C target-feature=$2"
  shift 2
+ # One codegen unit keeps the exports in source order. With several, the link order depends on
+ # their sizes, which differ between the variants, and so would the loaders.
  cargo rustc --locked --release --target wasm32-unknown-emscripten --bin archive-engine "$@" \
+ -C codegen-units=1 \
  -C link-arg=--pre-js -C link-arg=direct-output.pre.js \
  -C link-arg=-sMODULARIZE=1 -C link-arg=-sEXPORT_ES6=1 \
  -C link-arg=-sEXPORT_NAME=createArchiveModule -C link-arg=-sALLOW_MEMORY_GROWTH=1 \
@@ -16,16 +31,18 @@ build_engine() {
  -C 'link-arg=-sEXPORTED_RUNTIME_METHODS=[ccall,FS,WORKERFS,UTF8ToString,HEAPU8]' \
  -C link-arg=-lworkerfs.js
  target=target/wasm32-unknown-emscripten/release
+ node ../scripts/check-loader.mjs "$target/archive-engine.js"
  if [ -z "$suffix" ]; then
-  cp "$target/archive-engine.js" ../public/engine/archive-engine.js
+  cp "$target/archive-engine.js" "$staging/archive-engine.js"
  else
-  cmp "$target/archive-engine.js" ../public/engine/archive-engine.js || {
+  cmp "$target/archive-engine.js" "$staging/archive-engine.js" || {
    echo 'Scalar and SIMD builds must share the same Emscripten loader' >&2
    exit 1
   }
  fi
- cp "$target/archive_engine.wasm" "../public/engine/archive_engine$suffix.wasm"
- sh ../scripts/optimize-engine.sh "../public/engine/archive_engine$suffix.wasm"
+ cp "$target/archive_engine.wasm" "$staging/archive_engine$suffix.wasm"
+ sh ../scripts/optimize-engine.sh "$staging/archive_engine$suffix.wasm"
 }
 build_engine '' +simd128 --features par3-rs/wasm-simd -- -C link-arg=-msimd128
 build_engine -scalar -simd128 --
+cp "$staging"/archive* ../public/engine/

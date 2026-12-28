@@ -45,6 +45,8 @@ The archive engine is Rust compiled to WebAssembly. Archiver selects the SIMD128
 sh engine/build.sh
 ```
 
+The build requires the Emscripten version in `engine/emscripten-version`. After changing a dependency or that version, run `node scripts/third-party-notices.mjs` to refresh `public/third-party-notices.txt`, which ships with the app.
+
 The engine uses the Rust `zip` crate to read archives and create Store, Deflate, and AES-256 ZIPs. Download bundles use a streaming Rust ZIP64 writer that can wait for the browser between directory records. The tests use zip.js to check interoperability.
 
 All Rust dependencies are pinned to exact crates.io versions in `engine/Cargo.toml`.
