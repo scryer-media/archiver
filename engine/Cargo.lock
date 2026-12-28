@@ -933,9 +933,9 @@ dependencies = [
 
 [[package]]
 name = "sevenz-turbo"
-version = "0.31.9"
+version = "0.31.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a73a9a4c5005ca3a47bf1eaa72e64431f846114ef8b58609a502183a813996d"
+checksum = "d6ef33486bb854d34e5f1bd4b6c512789ec99f5f08ef27f2014ae0347132e0d0"
 dependencies = [
  "aes",
  "bzip2-turbo",
