@@ -13,6 +13,9 @@ use zip::{
     unstable::read::ZipIterable,
 };
 
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+mod simd;
+
 const MAX_SAFE: u64 = 9_007_199_254_740_991;
 const MAX_METADATA_READ: u64 = 64 * 1024 * 1024;
 const MAX_METADATA: u64 = 128 * 1024 * 1024;
@@ -27,6 +30,15 @@ const LOCATOR: u32 = 0x0706_4b50;
 const DESCRIPTOR: u32 = 0x0807_4b50;
 const DIGITAL_SIGNATURE: u32 = 0x0505_4b50;
 const SMALL_SIZE_MAX: u64 = u32::MAX as u64;
+
+fn signature_offsets(bytes: &[u8], signature: u32) -> impl Iterator<Item = usize> + '_ {
+    debug_assert_eq!(&signature.to_le_bytes()[..2], b"PK");
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    let offsets = simd::pk_offsets(bytes);
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+    let offsets = 0..bytes.len().saturating_sub(3);
+    offsets.filter(move |&i| u32_at(bytes, i) == signature)
+}
 
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes(bytes[offset..][..2].try_into().unwrap())
@@ -65,8 +77,8 @@ impl Directory {
         let start = length.saturating_sub(22 + u64::from(u16::MAX));
         let mut tail = vec![0; (length - start) as usize];
         read_at(input, start, &mut tail)?;
-        let mut end_records = (0..=tail.len() - 22).rev().filter(|&offset| {
-            u32_at(&tail, offset) == EOCD
+        let mut end_records = signature_offsets(&tail, EOCD).filter(|&offset| {
+            offset <= tail.len() - 22
                 && offset + 22 + usize::from(u16_at(&tail, offset + 20)) == tail.len()
         });
         let at = end_records
@@ -197,9 +209,9 @@ fn zip64_end(
     }
     let mut tail = vec![0; (locator - lower) as usize];
     read_at(input, lower, &mut tail)?;
-    let mut offsets = (0..=tail.len() - 56)
-        .rev()
-        .filter(|&offset| fits(lower + offset as u64, &tail[offset..]));
+    let mut offsets = signature_offsets(&tail, EOCD64).filter(|&offset| {
+        offset <= tail.len() - 56 && fits(lower + offset as u64, &tail[offset..])
+    });
     let offset = offsets
         .next()
         .ok_or("Missing or oversized ZIP64 end record")?;
@@ -763,6 +775,18 @@ fn dos_time(date: zip::DateTime) -> i64 {
 struct Paths(Vec<(String, usize)>);
 
 fn path_key(path: &str) -> String {
+    if path.is_ascii() {
+        // ASCII is already NFC. Keep the same ancestor sort order as below.
+        let mut key = path.as_bytes().to_vec();
+        for byte in &mut key {
+            *byte = if *byte == b'/' {
+                0
+            } else {
+                byte.to_ascii_lowercase()
+            };
+        }
+        return String::from_utf8(key).expect("ASCII key");
+    }
     path.nfc()
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)
@@ -1081,9 +1105,9 @@ fn check_ranges(
             while start - at >= 4 {
                 let length = (start - at).min(bytes.len() as u64) as usize;
                 read_at(input, at, &mut bytes[..length])?;
-                for (offset, signature) in bytes[..length].windows(4).enumerate() {
+                for offset in signature_offsets(&bytes[..length], LOCAL) {
                     let position = at + offset as u64;
-                    if signature == LOCAL.to_le_bytes() && start - position >= 30 {
+                    if start - position >= 30 {
                         let mut body = [0; 30];
                         read_at(input, position, &mut body)?;
                         let name = u64::from(u16_at(&body, 26));
@@ -1195,6 +1219,46 @@ pub(crate) fn run(request: &Request) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signature_positions_match_every_four_byte_window() {
+        for signature in [LOCAL, EOCD, EOCD64] {
+            for len in 0..=68 {
+                let mut bytes = b"PK".repeat(34);
+                bytes.truncate(len);
+                for start in 0..len.saturating_sub(3) {
+                    bytes[start..start + 4].copy_from_slice(&signature.to_le_bytes());
+                    let expected: Vec<_> = bytes
+                        .windows(4)
+                        .enumerate()
+                        .filter_map(|(i, w)| (w == signature.to_le_bytes()).then_some(i))
+                        .collect();
+                    assert_eq!(
+                        signature_offsets(&bytes, signature).collect::<Vec<_>>(),
+                        expected
+                    );
+                    bytes[start..start + 4].fill(b'P');
+                }
+            }
+        }
+        let data = b"PK\x05\x06PK\x05\x06PK";
+        assert_eq!(signature_offsets(data, EOCD).collect::<Vec<_>>(), [0, 4]);
+    }
+
+    #[test]
+    fn ascii_and_unicode_keys_keep_ancestor_order_and_aliases() {
+        let ascii: String = (0..128).map(char::from).collect();
+        let reference: String = ascii
+            .nfc()
+            .flat_map(char::to_uppercase)
+            .flat_map(char::to_lowercase)
+            .nfc()
+            .map(|ch| if ch == '/' { '\0' } else { ch })
+            .collect();
+        assert_eq!(path_key(&ascii), reference);
+        assert_eq!(path_key("Folder/STRASSE"), path_key("folder/Straße"));
+        assert!(path_key("A/child") < path_key("a!"));
+    }
 
     #[test]
     fn local_modification_time_precedes_dos_fallback() {

@@ -487,8 +487,11 @@ fn check_checksum(header: &Header) -> Result<(), String> {
     let bytes = header.as_bytes();
     let covered = bytes[..148].iter().chain(&bytes[156..]);
     let unsigned = 8 * 32 + covered.clone().map(|&b| u32::from(b)).sum::<u32>();
+    if expected == unsigned {
+        return Ok(());
+    }
     let signed = 8 * 32 + covered.map(|&b| i32::from(b as i8)).sum::<i32>();
-    if expected == unsigned || i64::from(expected) == i64::from(signed) {
+    if i64::from(expected) == i64::from(signed) {
         Ok(())
     } else {
         Err("Invalid TAR header checksum".into())
@@ -1083,6 +1086,20 @@ pub(super) fn inventory(path: &str) -> Result<Vec<Entry>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_unsigned_and_legacy_signed_header_sums() {
+        let mut header = Header::new_ustar();
+        header.set_path("café").unwrap();
+        header.set_cksum();
+        check_checksum(&header).unwrap();
+        // The two high bytes in é each contribute 256 less when signed.
+        let signed = header.cksum().unwrap() - 2 * 256;
+        header.as_mut_bytes()[148..156].copy_from_slice(format!("{signed:06o}\0 ").as_bytes());
+        check_checksum(&header).unwrap();
+        header.as_mut_bytes()[0] ^= 1;
+        assert!(check_checksum(&header).is_err());
+    }
 
     #[test]
     fn solaris_holes_and_schily_logical_sizes_preserve_the_following_member() {

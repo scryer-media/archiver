@@ -55,6 +55,8 @@ Copy the reference build's `archive-engine.js` and `archive_engine.wasm` into `.
 
 The worker alternates build order, checks output bytes and reports median engine time after two warmup pairs and eight measured pairs. The input is the first 4 MiB of the reference WASM for compression and PAR2, plus the repository's RAR and PAR3 fixtures. The timings exclude startup, input staging, output comparison and browser storage.
 
+The [metadata benchmark](http://127.0.0.1:8000/tests/benchmark-engine.html?metadata) compares ZIP and TAR listing for 1,024 short, nested and Unicode names, plus a ZIP with one stored MiB. It builds each input once with the reference engine and compares the complete inventories outside the timed interval.
+
 For a separate 4 MiB PAR3 comparison, save the same first 4 MiB as `.cache/simd-bench/par3/sample.bin`. In that directory, use the `par3-rs` example command `par3rs create . set.par3 -s 65536 -c 8 sample.bin` and open [the PAR3 benchmark](http://127.0.0.1:8000/tests/benchmark-engine.html?par3).
 
 ## Issues

@@ -9,6 +9,9 @@ pub struct Member {
     pub link: Option<(String, bool)>, // target, relative-to-parent (symbolic)
 }
 fn identity(name: &str) -> String {
+    if name.is_ascii() {
+        return name.to_ascii_lowercase();
+    }
     name.nfc()
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)

@@ -32,6 +32,7 @@ async function load(directory) {
     clear('/out');
     const paths = Object.entries(files).map(([name, data]) => {
       const path = '/input/' + name;
+      if (name.includes('/')) fs.mkdirTree(path.slice(0, path.lastIndexOf('/')));
       fs.writeFile(path, data);
       return path;
     });
@@ -46,6 +47,10 @@ async function load(directory) {
     if (['verify', 'repair'].includes(request.op) && !result.complete) throw Error('Incomplete recovery');
     const names = result.publishFiles ?? fs.readdir('/out').filter(name => !name.startsWith('.'));
     const output = Object.fromEntries(names.map(name => [name, fs.readFile('/out/' + name)]));
+    if (request.op === 'list') {
+      if (!Array.isArray(result.entries)) throw Error('Missing archive inventory');
+      output['inventory.json'] = new TextEncoder().encode(JSON.stringify(result));
+    }
     return {ms, output};
   };
 }
@@ -84,6 +89,30 @@ async function benchmark() {
     }
     const [before, after] = samples.map(median);
     postMessage({label, before, after, changePct: 100 * (after / before - 1), samples});
+  }
+
+  if (new URL(import.meta.url).searchParams.has('metadata')) {
+    // Build each archive once with the reference engine. Both readers must
+    // produce the same inventory, including every name and metadata field.
+    function list(label, format, files, repetitions = 1) {
+      const create = {op: 'create', format, codec: 'copy'};
+      const archive = engines[0](create, files).output;
+      const request = {op: 'list', format};
+      const expected = engines[0](request, archive).output;
+      measure(format.toUpperCase() + ' ' + label, request, archive, expected, repetitions);
+    }
+    for (const format of ['zip', 'tar']) {
+      for (const [label, path] of [
+        ['short', i => 'file-' + i + '.log'],
+        ['nested', i => 'packages/Core/Tools/src/Module_' + i + '/Build_MANIFEST.json'],
+        ['Unicode', i => '資料/Résumé/🚀_' + i + '/東京.txt'],
+      ]) {
+        const entries = Array.from({length: 1024}, (_, i) => [path(String(i).padStart(5, '0')), new Uint8Array()]);
+        list(label + ' 1024 entries', format, Object.fromEntries(entries));
+      }
+    }
+    list('one stored MiB', 'zip', {'sample.bin': new Uint8Array(1024 * 1024)}, 64);
+    return;
   }
 
   // The same real binary payload for every codec, even as the candidate changes.
