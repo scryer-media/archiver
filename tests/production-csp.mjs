@@ -18,7 +18,10 @@ try{
  for(const [index,policy]of [csp,csp+'; upgrade-insecure-requests'].entries()){
   const directory='dist-'+index,path=temporary+'/'+directory;await mkdir(path+'/engine',{recursive:true});
   await writeFile(path+'/index.html','<!doctype html><p>Small build fixture</p>');await writeFile(path+'/_headers','/*\n  Content-Security-Policy: '+policy+'\n');
-  await writeFile(path+'/engine/archive-engine.js','export default ()=>{};');await writeFile(path+'/engine/archive_engine.wasm',new Uint8Array([0,97,115,109,1,0,0,0]));
+  await writeFile(path+'/engine/archive-engine.js','export default ()=>{};');
+  for(const suffix of ['', '-scalar']){
+   await writeFile(path+'/engine/archive_engine'+suffix+'.wasm',new Uint8Array([0,97,115,109,1,0,0,0]));
+  }
   execFileSync(process.execPath,[fileURLToPath(new URL('../scripts/build-offline.mjs',import.meta.url)),directory],{cwd:temporary,timeout:10000});
   const worker=await readFile(path+'/sw.js','utf8');assert.doesNotMatch(worker,/"path":"\/_headers"/);caches.push(worker.match(/const CACHE="([^"]+)"/)[1]);
  }

@@ -42,5 +42,12 @@ function engine(root,{cancel=false}={}){
 }
 const root=new Directory(),positive=engine(root);const result=await positive.app.extract([await fixture()],undefined,undefined,root,undefined,{links:'copy-safe'});assert.ok(positive.decoded());assert.equal(result.savedFiles,2);const job=await root.getDirectoryHandle(result.savedDirectory);assert.deepEqual([...job.children.keys()].sort(),['copy','payload']);for(const file of job.children.values())assert.equal(await file.blob.text(),'abc');assert.equal(await positive.app.dispose(),true);
 memberWrites=0;const invalidRoot=new Directory(),invalid=engine(invalidRoot);await assert.rejects(invalid.app.extract([await fixture('../outside')],undefined,undefined,invalidRoot,undefined,{links:'copy-safe'}),/escapes/);assert.equal(memberWrites,0,'Unsafe graph must not open any member writer');assert.equal(invalidRoot.children.size,0,'Failed job and decompressed scratch must be removed');await invalid.app.dispose();
+// Scratch that cannot be removed: it must not replace the reason a job failed, and must fail a job that otherwise worked.
+for(const [target,expected] of [['../outside',/escapes/],['payload',/scratch is busy/]]){
+ const stuckRoot=new Directory(),stuck=engine(stuckRoot),make=stuckRoot.getDirectoryHandle;
+ stuckRoot.getDirectoryHandle=async function(...args){const job=await make.apply(this,args),remove=job.removeEntry;job.removeEntry=async(name,...rest)=>{if(name.startsWith('.archive-stream-'))throw Error('scratch is busy');return remove.call(job,name,...rest);};return job;};
+ await assert.rejects(stuck.app.extract([await fixture(target)],undefined,undefined,stuckRoot,undefined,{links:'copy-safe'}),expected);
+ assert.equal(stuckRoot.children.size,0);await stuck.app.dispose();
+}
 const cancelRoot=new Directory(),cancelled=engine(cancelRoot,{cancel:true});const operation=cancelled.app.extract([await fixture()],undefined,undefined,cancelRoot,undefined,{links:'copy-safe'});await cancelled.ready;assert.equal(await cancelled.app.dispose(),true);await assert.rejects(operation);assert.equal(cancelRoot.children.size,0);
-console.log(JSON.stringify({pass:3,fail:0,scope:'Actual public orchestration and native TAR C ABI with mock chosen-directory publication; outer GZIP decode uses Node shim, not native codec proof',privateOPFSUnavailable:true,chosenScratchUsed:true,exactMemberBytes:true,unsafeGraphZeroMemberWrites:true,failureAndCancelCleanup:true}));
+console.log(JSON.stringify({pass:5,fail:0,scope:'Actual public orchestration and native TAR C ABI with mock chosen-directory publication; outer GZIP decode uses Node shim, not native codec proof',privateOPFSUnavailable:true,chosenScratchUsed:true,exactMemberBytes:true,unsafeGraphZeroMemberWrites:true,failureAndCancelCleanup:true}));

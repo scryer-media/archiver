@@ -203,12 +203,15 @@ export class ArchiveEngine {
     if (this.isTarStream(files)) {
       if(outputDirectory){
         const scratch='.archive-stream-'+crypto.randomUUID(),directory=await outputDirectory.getDirectoryHandle(scratch,{create:true});
+        let extracted=false;
         try{
           this.stage='decode-tar';await this.native.extract(files,password,format,directory);this.checkEpoch(epoch);
           const decoded:File[]=[];for await(const entry of (directory as any).values())if(entry.kind==='file')decoded.push(await entry.getFile());
           if(decoded.length!==1)throw new Error('Expected one decompressed TAR stream');
-          this.stage='extract-tar';return await this.native.extract([new File([decoded[0]],'archive.tar')],undefined,'tar',outputDirectory,undefined,options);
-        }finally{await outputDirectory.removeEntry(scratch,{recursive:true});}
+          this.stage='extract-tar';const result=await this.native.extract([new File([decoded[0]],'archive.tar')],undefined,'tar',outputDirectory,undefined,options);
+          extracted=true;return result;
+          // After a failure the job folder is removed as a whole; this error must not hide why it failed.
+        }finally{await outputDirectory.removeEntry(scratch,{recursive:true}).catch(error=>{if(extracted)throw error;});}
       }
       const decoded = await this.decodeTar(files[0], password, format, epoch); this.checkEpoch(epoch); this.stage='extract-tar';return this.native.extract([decoded],undefined,'tar',undefined,downloadStream,options);
     }

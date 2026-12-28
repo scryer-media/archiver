@@ -1,4 +1,6 @@
 // Browser sink and local-time conversion for the Rust streaming ZIP writer.
+import { engineAssets } from './wasm-variant.ts';
+
 type Sink = (bytes: Uint8Array<ArrayBuffer>) => Promise<void>;
 
 interface ZipDownloadRuntime {
@@ -20,13 +22,11 @@ interface ZipDownloadRuntime {
 }
 
 async function loadRuntime(): Promise<ZipDownloadRuntime> {
-  const version = import.meta.env.VITE_NATIVE_ENGINE_VERSION;
-  const release = import.meta.env.PROD;
-  const script = release ? 'archive-engine-' + version + '.js' : 'archive-engine.js';
-  const url = new URL('/engine/' + script, self.location.origin).href;
+  const assets = engineAssets(import.meta.env.PROD ? import.meta.env.VITE_NATIVE_ENGINE_VERSION : undefined);
+  const url = new URL(assets.script, self.location.origin).href;
   const { default: createModule } = await import(/* @vite-ignore */ url);
   return createModule({
-    locateFile: (name: string) => '/engine/' + (release && name.endsWith('.wasm') ? 'archive_engine-' + version + '.wasm' : name),
+    locateFile: assets.locateFile,
     print() {},
     printErr() {},
   });

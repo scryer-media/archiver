@@ -27,6 +27,12 @@ export async function cleanAbandonedStorage(): Promise<void> {
   }
 }
 
+let swept: Promise<void> | undefined;
+/** Clears abandoned storage before the first operation, and again after storage the browser would not release. */
+export function sweepAbandonedStorage(): Promise<void> {
+  return swept ??= cleanAbandonedStorage().catch(() => {});
+}
+
 export async function removeStorage(lease: StorageLease): Promise<boolean> {
   try {
     if (typeof navigator.storage?.getDirectory !== 'function') return true;
@@ -39,10 +45,10 @@ export async function removeStorage(lease: StorageLease): Promise<boolean> {
       try { await root.removeEntry(lease.name, { recursive: true }); return true; }
       catch (error) {
         if ((error as Error).name === 'NotFoundError') return true;
-        if (performance.now() >= deadline) return false;
+        if (performance.now() >= deadline) { swept = undefined; return false; }
         await new Promise(resolve => setTimeout(resolve, delay));
         delay = Math.min(1000, delay * 2);
       }
     }
-  } catch { return false; } finally { lease.release(); }
+  } catch { swept = undefined; return false; } finally { lease.release(); }
 }

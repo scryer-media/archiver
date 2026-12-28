@@ -5,5 +5,5 @@ export function preserveFileMetadata(blob:Blob,name:string,metadata?:EntryMetada
 }
 export function metadataDownload(entries:ArchiveEntry[]):Blob{
  const parts:BlobPart[]=['{"version":1,"hostMetadataApplied":false,"entries":['];let bytes=0;
- entries.forEach((entry,index)=>{const record=(index?',':'')+JSON.stringify(entry);bytes+=new TextEncoder().encode(record).length;if(bytes>64*1024*1024)throw Error('Metadata export exceeds the64MiB limit');parts.push(record);});parts.push(']}');return new Blob(parts,{type:'application/json'});
+ entries.forEach((entry,index)=>{const record=(index?',':'')+JSON.stringify(entry);bytes+=new TextEncoder().encode(record).length;if(bytes>64*1024*1024)throw Error('Metadata export exceeds the 64 MiB limit');parts.push(record);});parts.push(']}');return new Blob(parts,{type:'application/json'});
 }

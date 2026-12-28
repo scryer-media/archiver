@@ -1,36 +1,112 @@
-export interface InputReadMetrics { readCalls:number; backingReads:number; backingBytes:number; cacheHitBytes:number; peakCacheBytes:number }
-const READ_WINDOW=4*1024*1024,MAX_CACHE=8*1024*1024;
-// File objects are immutable snapshots. Keep only two completed read windows;
-// decoder reads no longer require a separate browser Blob/FD lifecycle each time.
-export function cachedInputReads(workerfs:any):{read:(stream:any,buffer:Uint8Array,offset:number,length:number,position:number)=>number;metrics:InputReadMetrics} {
- const metrics:InputReadMetrics={readCalls:0,backingReads:0,backingBytes:0,cacheHitBytes:0,peakCacheBytes:0};
- const windows:{node:any;start:number;bytes:Uint8Array}[]=[];
- return {metrics,read(stream,buffer,offset,length,position){
-  metrics.readCalls++;
-  const node=stream.node,size=node.size;
-  if(![offset,length,position,size].every(value=>Number.isSafeInteger(value)&&value>=0)||offset+length>buffer.byteLength||!Number.isSafeInteger(offset+length))throw Error('Invalid archive input read range');
-  if(position>=size||length===0)return 0;
-  const count=Math.min(length,size-position);let copied=0;
-  while(copied<count){
-   const at=position+copied,start=Math.floor(at/READ_WINDOW)*READ_WINDOW;
-   let index=windows.findIndex(window=>window.node===node&&window.start===start),hit=index>=0,window;
-   if(hit){window=windows.splice(index,1)[0];}
-   else{
-    while(windows.length>=2)windows.shift();
-    const end=Math.min(size,start+READ_WINDOW),chunk=node.contents.slice(start,end);
-    const bytes=new Uint8Array(workerfs.reader.readAsArrayBuffer(chunk));
-    metrics.backingReads++;metrics.backingBytes+=bytes.byteLength;
-    if(bytes.byteLength!==end-start)throw Error('Archive input changed or returned an incomplete read');
-    window={node,start,bytes};
-   }
-   windows.push(window!);while(windows.reduce((sum,item)=>sum+item.bytes.byteLength,0)>MAX_CACHE)windows.shift();
-   metrics.peakCacheBytes=Math.max(metrics.peakCacheBytes,windows.reduce((sum,item)=>sum+item.bytes.byteLength,0));
-   const within=at-start,amount=Math.min(count-copied,window!.bytes.byteLength-within);
-   if(amount<=0)throw Error('Archive input window made no progress');
-   buffer.set(window!.bytes.subarray(within,within+amount),offset+copied);if(hit)metrics.cacheHitBytes+=amount;copied+=amount;
+export interface InputReadMetrics {
+  readCalls:number; backingReads:number; backingBytes:number; cacheHitBytes:number; peakCacheBytes:number;
+  asyncReads:number; reusedBuffers:number; asyncFallback:boolean;
+  /** Why the stream reads were given up for this job, when they were. */
+  asyncFailure?:string;
+}
+const READ_WINDOW = 4 * 1024 * 1024;
+// A stream that neither delivers nor fails (a sleeping disk, a stalled network
+// share) is given up for the synchronous read, which waits as long as it takes.
+const STALL_LIMIT = 30_000;
+type InputWindow = {node:any; start:number; bytes:Uint8Array; fresh:boolean};
+
+// A BYOB read transfers the backing buffer. Only the returned view is usable,
+// and implementations that ignore "min" may return several partial views.
+async function fill(chunk:Blob, buffer:ArrayBuffer, stallLimit:number) {
+  const reader = chunk.stream().getReader({mode:'byob'});
+  let complete = false;
+  try {
+    let filled = 0;
+    while (filled < chunk.size) {
+      const remaining = chunk.size - filled;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const {value} = await Promise.race([
+        reader.read(new Uint8Array(buffer, filled, remaining), {min:remaining}),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(Error('Archive input stream stalled')), stallLimit); }),
+      ]).finally(() => clearTimeout(timer));
+      if (!value?.byteLength) throw Error('Incomplete archive input stream');
+      buffer = value.buffer;
+      filled += value.byteLength;
+    }
+    complete = true;
+    return new Uint8Array(buffer, 0, filled);
+  } finally {
+    // An unfinished stream keeps reading the file until it is cancelled.
+    if (!complete) void reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  return count;
- }};
+}
+
+// Immutable snapshots share a two-window LRU across all mounted input files.
+// Only evicted buffers can be transferred to a stream reader.
+export function cachedInputReads(workerfs:any, stallLimit = STALL_LIMIT) {
+  const windowStart = (position:number) => Math.floor(position / READ_WINDOW) * READ_WINDOW;
+  const metrics:InputReadMetrics = {readCalls:0, backingReads:0, backingBytes:0, cacheHitBytes:0,
+    peakCacheBytes:0, asyncReads:0, reusedBuffers:0, asyncFallback:false};
+  const windows:InputWindow[] = [];
+  function lookup(node:any, start:number) {
+    const index = windows.findIndex(w => w.node === node && w.start === start);
+    if (index < 0) return;
+    const [hit] = windows.splice(index, 1);
+    windows.push(hit);
+    return hit;
+  }
+  function add(node:any, start:number, bytes:Uint8Array) {
+    if (bytes.byteLength !== Math.min(READ_WINDOW, node.size - start))
+      throw Error('Archive input changed or returned an incomplete read');
+    const entry = {node, start, bytes, fresh:true};
+    windows.push(entry);
+    metrics.backingReads++;
+    metrics.backingBytes += bytes.byteLength;
+    const allocated = windows.reduce((sum, w) => sum + w.bytes.buffer.byteLength, 0);
+    metrics.peakCacheBytes = Math.max(metrics.peakCacheBytes, allocated);
+    return entry;
+  }
+  async function load(node:any, start:number) {
+    const old = windows.length === 2 ? windows.shift()!.bytes.buffer : undefined;
+    const reuse = old instanceof ArrayBuffer && old.byteLength === READ_WINDOW;
+    const chunk = node.contents.slice(start, Math.min(node.size, start + READ_WINDOW));
+    const bytes = await fill(chunk, reuse ? old : new ArrayBuffer(READ_WINDOW), stallLimit);
+    add(node, start, bytes);
+    metrics.asyncReads++;
+    if (reuse) metrics.reusedBuffers++;
+  }
+  function prepare(node:any, position:number) {
+    if (metrics.asyncFallback || position >= node.size) return;
+    const start = windowStart(position);
+    if (lookup(node, start)) return;
+    return load(node, start).catch(error => {
+      // Retry this window through WORKERFS. Real file errors reach its EIO handler.
+      metrics.asyncFallback = true;
+      metrics.asyncFailure = error instanceof Error ? error.message : String(error);
+    });
+  }
+  function read(stream:any, buffer:Uint8Array, offset:number, length:number, position:number) {
+    metrics.readCalls++;
+    const {node} = stream, size = node.size;
+    if (![offset,length,position,size].every(value => Number.isSafeInteger(value) && value >= 0) ||
+        !Number.isSafeInteger(offset + length) || offset + length > buffer.byteLength)
+      throw Error('Invalid archive input read range');
+    if (position >= size || length === 0) return 0;
+    const count = Math.min(length, size - position);
+    let copied = 0;
+    while (copied < count) {
+      const at = position + copied, start = windowStart(at);
+      let entry = lookup(node, start);
+      if (!entry) {
+        if (windows.length === 2) windows.shift();
+        const chunk = node.contents.slice(start, Math.min(size, start + READ_WINDOW));
+        entry = add(node, start, new Uint8Array(workerfs.reader.readAsArrayBuffer(chunk)));
+      }
+      const within = at - start, amount = Math.min(count - copied, entry.bytes.byteLength - within);
+      buffer.set(entry.bytes.subarray(within, within + amount), offset + copied);
+      if (!entry.fresh) metrics.cacheHitBytes += amount;
+      entry.fresh = false;
+      copied += amount;
+    }
+    return count;
+  }
+  return {metrics, read, prepare, width:READ_WINDOW};
 }
 /** Why an input read failed, for people. A file removed after it was chosen reports NotFoundError. */
 export function inputReadFailure(name:string,error:unknown):string{
@@ -40,7 +116,7 @@ export function inputReadFailure(name:string,error:unknown):string{
 // Mount inputs lazily without WORKERFS's prototype-bearing parent cache.
 // A failed read reaches the engine as EIO: Emscripten turns only FS.ErrnoError
 // into an error code, and any other exception aborts the WebAssembly instance.
-export function mountInputs(module:any,files:File[],names:string[],onFailure?:(message:string)=>void):InputReadMetrics {
+export function mountInputs(module:any,files:File[],names:string[],onFailure?:(message:string)=>void, input?: import('./jspi').JspiInput):InputReadMetrics {
   const fs=module.FS,workerfs=module.WORKERFS;
   fs.mkdir('/input');fs.mount(workerfs,{},'/input');
   const cached=cachedInputReads(workerfs);
@@ -48,6 +124,7 @@ export function mountInputs(module:any,files:File[],names:string[],onFailure?:(m
     try{return cached.read(stream,buffer,offset,length,position);}
     catch(error){if(error instanceof fs.ErrnoError)throw error;onFailure?.(inputReadFailure(stream.node.name,error));throw new fs.ErrnoError(29);}
   }};
+  input?.connect(module, reads.read, cached);
   const root=fs.lookupPath('/input').node;
   root.contents=Object.create(null);
   const directoryMode=root.mode,fileMode=(directoryMode&0o7777)|0o100000;

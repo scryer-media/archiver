@@ -17,7 +17,9 @@ try{
  const made=await destination.destinationDirectory(rootHandle,'owned/sub');assert.equal(await destination.destinationDirectory(rootHandle,'owned/sub'),made);assert.equal((await destination.destinationParent(rootHandle,'owned/sub/a')).directory,made);
  const shared=new SharedArrayBuffer(16+1024*1024),state=new Int32Array(shared,0,4),self={postMessage(){}};
  const source=ts.transpileModule(await readFile('engine/direct-output.worker.ts','utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
- const context=vm.createContext({exports:{},require:name=>{if(name==='./zip-stream')return zipStream;assert.equal(name,'./destination');return destination;},self,Int32Array,Uint8Array,Atomics,SharedArrayBuffer,Map,Set,Error,TextEncoder,performance,setInterval,clearInterval,setTimeout,clearTimeout});vm.runInContext(source,context);
+ const {loadDirectorySink}=await import('./lib/zip-worker-harness.mjs');
+ const directorySink=await loadDirectorySink();
+ const context=vm.createContext({exports:{},require:name=>{if(name==='./directory-sink')return directorySink;if(name==='./zip-stream')return zipStream;assert.equal(name,'./destination');return destination;},self,Int32Array,Uint8Array,Atomics,SharedArrayBuffer,Map,Set,Error,TextEncoder,performance,setInterval,clearInterval,setTimeout,clearTimeout});vm.runInContext(source,context);
  await self.onmessage({data:{init:true,directory:rootHandle,shared}});await self.onmessage({data:{op:'open',path:'ς'}});assert.ok(Atomics.load(state,1)>0);assert.equal(writerOpened,0);assert.equal(await readFile(join(root,'Σ'),'utf8'),'original');
  console.log('Actual APFS aliases: shared registry, unknown-directory refusal, exact-owned reuse and native helper existing-file refusal passed; no original bytes changed');
 }finally{await rm(root,{recursive:true,force:true});}

@@ -4,8 +4,11 @@ import type { ArchiveEntry, EntryMetadata } from './client';
 import { publicationPolicy } from './publication';
 import { installIoProgress } from './io-progress';
 import { mountInputs, protectMemoryDirectories } from './input';
+import { engineAssets } from './wasm-variant.ts';
 import { DiskVolume } from './opfs';
 import { DirectOutput } from './direct-output';
+import { JspiOutput } from './jspi-output';
+import { JspiInput, suspendingRun, supportsJspi } from './jspi';
 import { selectEntries } from './selection';
 const MEMORY_LIMIT = 128 * 1024 * 1024;
 function setZipMemberTimes(output: DirectOutput, entries: ArchiveEntry[]) {
@@ -18,6 +21,7 @@ self.onmessage = async ({ data }) => {
   let budget:WriteBudget|undefined;
   let volume: DiskVolume | undefined;
   let direct: DirectOutput | undefined;
+  let jspi: JspiOutput | undefined;
   let inputFailure: string | undefined;
   const temporaryDirectory: string = data.temporaryDirectory;
   try {
@@ -31,18 +35,31 @@ self.onmessage = async ({ data }) => {
     if (new Set(names).size !== files.length) throw new Error('Input paths must be unique');
     if (names.some(name => !name || name.startsWith('/') || /[\\\0:]/.test(name) || name.split('/').some(part => !part || part === '.' || part === '..'))) throw new Error('Unsafe input path');
     self.postMessage({ progress: { phase: 'loading', message: 'Loading local WebAssembly engine' } });
-    const version = import.meta.env.VITE_NATIVE_ENGINE_VERSION;
-    const runtimeName = import.meta.env.PROD ? `archive-engine-${version}.js` : 'archive-engine.js';
-    const runtimeUrl = new URL('/engine/' + runtimeName, self.location.origin).href;
+    const assets = engineAssets(import.meta.env.PROD ? import.meta.env.VITE_NATIVE_ENGINE_VERSION : undefined);
+    const runtimeUrl = new URL(assets.script, self.location.origin).href;
     const { default: createModule } = await import(/* @vite-ignore */ runtimeUrl);
-    const module = await createModule({ locateFile: (name: string) => '/engine/' + (import.meta.env.PROD && name.endsWith('.wasm') ? `archive_engine-${version}.wasm` : name), print: () => {}, printErr: (line:string) => { if (!import.meta.env.PROD) console.error('[engine]', line); } });
+    // Suspending I/O is an optimisation over paths that exist without it:
+    // synchronous reads and the shared-memory folder helper.
+    const canSuspend = options.suspending !== false && await supportsJspi();
+    let input = canSuspend && files.length && typeof Blob.prototype.stream === 'function' &&
+      typeof ReadableStreamBYOBReader === 'function' ? new JspiInput() : undefined;
+    if (op === 'extract' && options.outputDirectory && canSuspend) jspi = new JspiOutput(options.outputDirectory, data.progressPort);
+    const module = await createModule({ wrapInput: input?.wrap, wrapDirectOutput: jspi?.wrap, locateFile: assets.locateFile, print: () => {}, printErr: (line:string) => { if (!import.meta.env.PROD) console.error('[engine]', line); } });
+    // An older cached loader hooks none of the imports, and one that hooks only
+    // some cannot drain every command at its syscall boundary.
+    if (jspi && !jspi.installed) jspi = undefined;
+    if (input && !input.installed) { input.disable(); input = undefined; }
+    // Without a suspending entry point no hooked import may return a promise.
+    const suspended = jspi || input ? suspendingRun(module) : undefined;
+    if (!suspended) { jspi = undefined; input?.disable(); input = undefined; }
     // File-backed WORKERFS reads original input lazily. All mutations, copies,
     // dynamic output files and repair scratch data live under the private /out mount.
-    const inputReads=mountInputs(module,files,names,message=>{inputFailure??=message;});
+    const inputReads=mountInputs(module,files,names,message=>{inputFailure??=message;}, input);
     module.FS.mkdir('/out');
     installWriteBudget(module,budget);
-    const runEngine=(request:any)=>{
-      const pointer=module.ccall('engine_run','number',['string'],[JSON.stringify(request)]);
+    const runEngine=async (request:any)=>{
+      const json = JSON.stringify(request);
+      const pointer = suspended ? await suspended(json) : module.ccall('engine_run','number',['string'],[json]);
       try{return JSON.parse(module.UTF8ToString(pointer));}finally{module._engine_free(pointer);}
     };
     let totals:{totalBytes:number;totalFiles:number}|undefined;
@@ -54,7 +71,7 @@ self.onmessage = async ({ data }) => {
       if(archive){
         self.postMessage({progress:{phase:'metadata',message:'Reading archive member sizes'}});
         const {only:_only,...listOptions}=options;
-        const metadata=runEngine({...listOptions,op:'list',paths:names.map(name=>'/input/'+name),password:password??'',maxOutput:Number.MAX_SAFE_INTEGER});
+        const metadata=await runEngine({...listOptions,op:'list',paths:names.map(name=>'/input/'+name),password:password??'',maxOutput:Number.MAX_SAFE_INTEGER});
         if(metadata.error)throw new Error(metadata.error);
         members=metadata.entries&&selectEntries(metadata.entries,options.only);
         const filesToWrite=members?.filter(entry=>!entry.isDirectory);
@@ -71,7 +88,12 @@ self.onmessage = async ({ data }) => {
     }
     if (options.outputDirectory) {
       if (op !== 'extract') throw new Error('Direct output is only available for extraction');
-      direct = await DirectOutput.create(module, options.outputDirectory, data.progressPort, totals);
+      if (jspi) {
+        jspi.setTotals(totals);
+        direct = DirectOutput.suspending(module, jspi);
+      } else {
+        direct = await DirectOutput.create(module, options.outputDirectory, data.progressPort, totals);
+      }
       direct.mount('/out');
       module.FS.mkdir('/out/.work');
     }
@@ -96,7 +118,7 @@ self.onmessage = async ({ data }) => {
     const inputMetadata = op === 'create' ? files.map((file: File,index: number) => ({ name: names[index], ...(Number.isSafeInteger(file.lastModified) ? { modifiedTime: file.lastModified } : {}) })) : undefined;
     const request = { ...options, inputMetadata, op, paths: names.map(name => '/input/' + name), password: password ?? '', solid: solid ?? false, maxOutput: op==='list'?Number.MAX_SAFE_INTEGER:Math.min(budget.remaining,direct?budget.limit:volume?.quota??MEMORY_LIMIT) };
     const telemetry=installIoProgress(module,op,files,names,progress=>self.postMessage({progress:{...progress,inputReads:{...inputReads}}}),!!direct,totals);
-    const result=runEngine(request);
+    const result=await runEngine(request);
     // A result computed over an unreadable input would read it as missing or damaged data.
     if(inputFailure)throw new Error(inputFailure);
     if(result.error){
@@ -111,8 +133,8 @@ self.onmessage = async ({ data }) => {
         // Formats such as TAR return member times after streaming the payloads.
         setZipMemberTimes(direct,selectEntries<ArchiveEntry>(result.entries,options.only));
       }
-      direct.finish(); direct.close(); volume?.close();
-      self.postMessage({ ...result, writeBudgetUsed:budget.used, files: [], ...(options.downloadBridge?{downloadSent:true,sentBytes:direct.writtenBytes}:{savedFiles:direct.count}), metrics: { inputReads, diskBacked: !options.downloadBridge, streamed: !!options.downloadBridge, writtenBytes: direct.writtenBytes, wasmMemoryBytes: module.ccall('engine_heap_bytes', 'number', [], []) } });
+      await direct.finish(); direct.close(); volume?.close();
+      self.postMessage({ ...result, writeBudgetUsed:budget.used, files: [], ...(options.downloadBridge?{downloadSent:true,sentBytes:direct.writtenBytes}:{savedFiles:direct.count}), metrics: { inputReads, jspi: !!jspi, diskBacked: !options.downloadBridge, streamed: !!options.downloadBridge, writtenBytes: direct.writtenBytes, wasmMemoryBytes: module.ccall('engine_heap_bytes', 'number', [], []) } });
       return;
     }
     telemetry.finish();
@@ -147,6 +169,8 @@ self.onmessage = async ({ data }) => {
     const describedOutputs = outputs.map(file => ({ ...file, blob: preserveFileMetadata(file.blob, file.name, entryMetadata.get(file.name)), ...(entryMetadata.has(file.name) ? { metadata: entryMetadata.get(file.name) } : {}) }));
     self.postMessage({ ...result, writeBudgetUsed:budget.used, directories, files: describedOutputs, metrics: { inputReads, diskBacked: !!volume, wasmMemoryBytes: module.ccall('engine_heap_bytes', 'number', [], []) } });
   } catch (error) {
+    try { await jspi?.abort(); } catch {}
+    try { direct?.abort(); } catch {}
     try { direct?.close(); } catch {}
     try { volume?.close(); } catch {}
     self.postMessage({ writeBudgetUsed:budget?.used??0, outputLimited:!budget?.gate?.stopped&&!!budget?.failure, expansionStopped:!!budget?.gate?.stopped, error: budget?.gate?.stopped?.message??budget?.failure?.message??inputFailure??direct?.error?.message??(error instanceof Error ? error.message : String(error)) });
