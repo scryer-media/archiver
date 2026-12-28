@@ -41,6 +41,17 @@ export async function loadDirectorySink(){
  return exports;
 }
 
+async function loadFolderHelper(self,zipStream){
+ const compiled=await source(resolve(root,'engine/direct-output.worker.ts'));
+ const directorySink=await loadDirectorySink();
+ vm.runInNewContext(compiled,{exports:{},self,require(name){
+  if(name==='./directory-sink')return directorySink;
+  if(name==='./destination')return destination;
+  if(name==='./zip-stream')return {ZipStream:zipStream};
+  throw Error(name);
+ },setInterval,clearInterval,setTimeout,clearTimeout,Int32Array,Uint8Array,SharedArrayBuffer,Atomics,TextEncoder,performance});
+}
+
 async function runZipWorker(file,op,options){
  const inputs=await Promise.all((options.files??[file]).map(async f=>({
   name:f.name,mtime:f.lastModified,bytes:new Uint8Array(await f.arrayBuffer())
@@ -55,23 +66,29 @@ async function runZipWorker(file,op,options){
   const shared=new SharedArrayBuffer(16+1024*1024);
   bridge={shared,port:pair.port2};
   const self={postMessage(){}};
-  const compiled=await source(resolve(root,'engine/direct-output.worker.ts'));
-  const directorySink=await loadDirectorySink();
-  vm.runInNewContext(compiled,{exports:{},self,require(name){
-   if(name==='./directory-sink')return directorySink;
-   if(name==='./destination')return destination;
-   if(name==='./zip-stream')return {ZipStream:options.zipStream};
-   throw Error(name);
-  },setInterval,clearInterval,setTimeout,clearTimeout,Int32Array,Uint8Array,SharedArrayBuffer,Atomics,TextEncoder,performance});
+  await loadFolderHelper(self,options.zipStream);
   await self.onmessage({data:{init:true,zip:!!options.zipStream,directory:options.outputDirectory,download:options.outputDirectory?undefined:{getWriter(){return sinkWriter=sink.getWriter();}},commandPort:port,shared}});
  }
  const request={op,names:options.names,password:options.password,options:{
   format:options.format??'zip',zipDownload:!!options.zipStream,...options.creation,...options.extraction,directories:options.directories,
   outputLimitBytes:options.outputLimitBytes,downloadBridge:bridge
  }};
+ // `helper`: extract into a test folder through the shared-memory helper that
+ // worker.ts starts itself when it cannot suspend, with the folder kept here.
+ let helper;
+ if(options.testDirectory&&options.helper){
+  const {createTestDirectory}=await import('./test-directory.mjs');
+  const {directory,stats}=createTestDirectory(options.testDirectory);
+  const pair=new MessageChannel();
+  const self={postMessage:message=>pair.port1.postMessage(message)};
+  await loadFolderHelper(self);
+  pair.port1.on('message',data=>self.onmessage({data:data.init?{...data,directory}:data}));
+  helper={port:pair.port2,stats,close:()=>pair.port1.close()};
+ }
  await compileWorker(resolve(root,'engine/worker.ts'));
  const worker=new Worker(new URL('./wasm-zip-worker.mjs',import.meta.url),{
-  workerData:{inputs,request,workerSources,virtualInput:options.virtualInput,testDirectory:options.testDirectory},transferList:bridge?[bridge.port]:[]
+  workerData:{inputs,request,workerSources,virtualInput:options.virtualInput,testDirectory:helper?undefined:options.testDirectory,helperPort:helper?.port},
+  transferList:[...(bridge?[bridge.port]:[]),...(helper?[helper.port]:[])]
  });
  try{
   const result=await new Promise((resolve,reject)=>{
@@ -83,6 +100,7 @@ async function runZipWorker(file,op,options){
    // The download owner aborts publication when the engine rejects the archive.
    await sinkWriter.abort(result.error).catch(()=>{});
   }
+  if(helper)result.stats=helper.stats;
   return {result,chunks,closed,aborted,bytes:chunks.reduce((n,part)=>n+part.length,0)};
- }finally{port?.close();await worker.terminate();}
+ }finally{port?.close();helper?.close();await worker.terminate();}
 }

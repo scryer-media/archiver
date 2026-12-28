@@ -29,6 +29,8 @@ const handleMessage = async ({data}:MessageEvent) => {
   try {
     const {op,path,position,length}=data;
     if(op==='totals'){totals={totalBytes:position,totalFiles:length};report(false,true);Atomics.store(state,1,0);return;}
+    // The engine failed for its own reasons: drop unfinished files before the helper is terminated.
+    if(op==='abort'){await directory?.abort();Atomics.store(state,1,0);return;}
     if(download && path)registerPath(path);
     if(zipDownload){
       zip??=await ZipStream.create(bytes=>download!.write(bytes));

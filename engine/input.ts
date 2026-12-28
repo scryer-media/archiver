@@ -1,31 +1,46 @@
 export interface InputReadMetrics {
   readCalls:number; backingReads:number; backingBytes:number; cacheHitBytes:number; peakCacheBytes:number;
   asyncReads:number; reusedBuffers:number; asyncFallback:boolean;
+  /** Why the stream reads were given up for this job, when they were. */
+  asyncFailure?:string;
 }
 const READ_WINDOW = 4 * 1024 * 1024;
+// A stream that neither delivers nor fails (a sleeping disk, a stalled network
+// share) is given up for the synchronous read, which waits as long as it takes.
+const STALL_LIMIT = 30_000;
 type InputWindow = {node:any; start:number; bytes:Uint8Array; fresh:boolean};
-const windowStart = (position:number) => Math.floor(position / READ_WINDOW) * READ_WINDOW;
 
 // A BYOB read transfers the backing buffer. Only the returned view is usable,
 // and implementations that ignore "min" may return several partial views.
-async function fill(chunk:Blob, buffer:ArrayBuffer) {
+async function fill(chunk:Blob, buffer:ArrayBuffer, stallLimit:number) {
   const reader = chunk.stream().getReader({mode:'byob'});
+  let complete = false;
   try {
     let filled = 0;
     while (filled < chunk.size) {
       const remaining = chunk.size - filled;
-      const {value} = await reader.read(new Uint8Array(buffer, filled, remaining), {min:remaining});
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const {value} = await Promise.race([
+        reader.read(new Uint8Array(buffer, filled, remaining), {min:remaining}),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(Error('Archive input stream stalled')), stallLimit); }),
+      ]).finally(() => clearTimeout(timer));
       if (!value?.byteLength) throw Error('Incomplete archive input stream');
       buffer = value.buffer;
       filled += value.byteLength;
     }
+    complete = true;
     return new Uint8Array(buffer, 0, filled);
-  } finally { reader.releaseLock(); }
+  } finally {
+    // An unfinished stream keeps reading the file until it is cancelled.
+    if (!complete) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
 }
 
 // Immutable snapshots share a two-window LRU across all mounted input files.
 // Only evicted buffers can be transferred to a stream reader.
-export function cachedInputReads(workerfs:any) {
+export function cachedInputReads(workerfs:any, stallLimit = STALL_LIMIT) {
+  const windowStart = (position:number) => Math.floor(position / READ_WINDOW) * READ_WINDOW;
   const metrics:InputReadMetrics = {readCalls:0, backingReads:0, backingBytes:0, cacheHitBytes:0,
     peakCacheBytes:0, asyncReads:0, reusedBuffers:0, asyncFallback:false};
   const windows:InputWindow[] = [];
@@ -51,7 +66,7 @@ export function cachedInputReads(workerfs:any) {
     const old = windows.length === 2 ? windows.shift()!.bytes.buffer : undefined;
     const reuse = old instanceof ArrayBuffer && old.byteLength === READ_WINDOW;
     const chunk = node.contents.slice(start, Math.min(node.size, start + READ_WINDOW));
-    const bytes = await fill(chunk, reuse ? old : new ArrayBuffer(READ_WINDOW));
+    const bytes = await fill(chunk, reuse ? old : new ArrayBuffer(READ_WINDOW), stallLimit);
     add(node, start, bytes);
     metrics.asyncReads++;
     if (reuse) metrics.reusedBuffers++;
@@ -60,9 +75,10 @@ export function cachedInputReads(workerfs:any) {
     if (metrics.asyncFallback || position >= node.size) return;
     const start = windowStart(position);
     if (lookup(node, start)) return;
-    return load(node, start).catch(() => {
+    return load(node, start).catch(error => {
       // Retry this window through WORKERFS. Real file errors reach its EIO handler.
       metrics.asyncFallback = true;
+      metrics.asyncFailure = error instanceof Error ? error.message : String(error);
     });
   }
   function read(stream:any, buffer:Uint8Array, offset:number, length:number, position:number) {

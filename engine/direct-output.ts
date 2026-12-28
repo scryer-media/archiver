@@ -12,6 +12,7 @@ export class DirectOutput {
   count=0;
   writtenBytes=0;
   private pending?: {path:string;position:number;length:number};
+  private ownsDirectory=false;
   static suspending(module: any, output: JspiOutput) {
     return new DirectOutput(module, undefined, output);
   }
@@ -33,7 +34,7 @@ export class DirectOutput {
       worker.onmessage=({data})=>{if(data.ready){clearTimeout(timer);resolve();}};
       worker.onerror=event=>{clearTimeout(timer);reject(new Error(event.message||'Direct output worker failed'));};
       worker.postMessage({init:true,directory,shared:output.shared,progress,totals},progress?[progress]:[]);
-    });return output;}catch(error){output.close();throw error;}
+    });output.ownsDirectory=true;return output;}catch(error){output.close();throw error;}
   }
   static downloadBridge(module:any,bridge:{shared:SharedArrayBuffer;port:MessagePort},totals?:{totalBytes:number;totalFiles:number}):DirectOutput{
     const output=new DirectOutput(module,bridge);
@@ -49,7 +50,10 @@ export class DirectOutput {
     if(this.failure)throw this.failure;
     if (this.jspi) {
       if (this.jspi.error) throw this.failure = this.jspi.error;
-      return this.jspi.enqueue(op, path, position, length, this.payload);
+      this.jspi.enqueue(op, path, position, length, this.payload);
+      // The queued write owns its buffer now, and one writev can fill several.
+      if (op === 'write') this.payload = this.jspi.buffer(CAPACITY);
+      return;
     }
     if (!this.state || !this.worker) throw new Error('Missing direct output worker');
     Atomics.store(this.state,0,0);Atomics.store(this.state,1,0);
@@ -133,5 +137,11 @@ export class DirectOutput {
   setTime(path:string,ms:number):void{this.call('time',path,ms);}
   get error():Error|undefined{return this.failure??this.jspi?.error;}
   finish():void|Promise<void>{this.call('finish');return this.jspi?.finish();}
+  /** After a failed job: have the folder helper drop unfinished files. A sink failure has already done so. */
+  abort():void{
+    this.pending=undefined;
+    if(!this.ownsDirectory||this.failure)return;
+    try{this.call('abort');}catch{/* The job has already failed; report that failure instead. */}
+  }
   close():void{if(!this.worker)return;if('terminate' in this.worker)this.worker.terminate();else this.worker.close();}
 }

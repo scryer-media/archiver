@@ -6,6 +6,8 @@ export type OutputTotals = { totalBytes: number; totalFiles: number };
 export class DirectorySink {
   private readonly writers = new Map<string, FileSystemWritableFileStream>();
   private readonly completed = new Set<string>();
+  // Files this job created and has not committed. Only these are removed on abort.
+  private readonly created = new Map<string, {directory: FileSystemDirectoryHandle; name: string}>();
   private readonly registerPath = destinationPathRegistry();
   private written = 0;
   private lastProgress = 0;
@@ -34,9 +36,11 @@ export class DirectorySink {
       if ((error as Error).name !== 'NotFoundError') throw error;
     }
     const handle = await directory.getFileHandle(name, {create: true});
+    this.created.set(path, {directory, name});
     const writer = await handle.createWritable({keepExistingData: true});
     if (this.stopped) {
       await writer.abort();
+      await this.discard(path);
       throw new Error('Extraction stopped');
     }
     this.writers.set(path, writer);
@@ -48,6 +52,7 @@ export class DirectorySink {
     try {
       await writer.close();
       this.writers.delete(path);
+      this.created.delete(path);
       this.completed.add(path);
     } finally { clearTimeout(notice); }
     this.report();
@@ -79,6 +84,7 @@ export class DirectorySink {
         if (writer) { await writer.abort(); this.writers.delete(path); }
         const {directory, name} = await destinationParent(this.root, path);
         await directory.removeEntry(name);
+        this.created.delete(path);
         break;
       }
       case 'finish':
@@ -91,16 +97,27 @@ export class DirectorySink {
     }
   }
 
+  private async discard(path: string) {
+    const entry = this.created.get(path);
+    this.created.delete(path);
+    try { await entry?.directory.removeEntry(entry.name); } catch { /* Best effort: the file may already be gone. */ }
+  }
+
+  /** Stop the sink, drop unfinished writes and remove the files they had created. Committed files stay. */
   async abort() {
     this.stopped = true;
     const writers = Array.from(this.writers.values());
     this.writers.clear();
-    if (!writers.length) return;
+    if (!writers.length && !this.created.size) return;
     // An abort can itself wait on the operation which timed out.
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        Promise.allSettled(writers.map(async writer => writer.abort())),
+        (async () => {
+          await Promise.allSettled(writers.map(async writer => writer.abort()));
+          // A created file is empty until its writer commits, so nothing of the archive is lost.
+          await Promise.allSettled(Array.from(this.created.keys(), path => this.discard(path)));
+        })(),
         new Promise<void>(resolve => { timer = setTimeout(resolve, 5000); }),
       ]);
     } finally { clearTimeout(timer); }

@@ -27,7 +27,7 @@ class Worker {
  terminate(){if(!this.terminated){this.terminated=true;terminations.push(this.thread.terminate());}}
 }
 const exports={};
-vm.runInNewContext(compile(await readFile(new URL('../engine/client.ts',import.meta.url),'utf8')),{exports,require:name=>name.includes('output-budget')?outputBudget:({cleanAbandonedStorage:async()=>{},acquireStorageLease:async()=>({name:'lease',release(){}}),removeStorage:async()=>{removals++;return true;}}),Worker,MessageChannel,WritableStream,SharedArrayBuffer,crossOriginIsolated:true,URL,Promise,Error,setTimeout:(callback,ms)=>setTimeout(callback,shortTimeout&&ms===30000?20:ms),clearTimeout});
+vm.runInNewContext(compile(await readFile(new URL('../engine/client.ts',import.meta.url),'utf8')),{exports,require:name=>name.includes('output-budget')?outputBudget:({sweepAbandonedStorage:async()=>{},acquireStorageLease:async()=>({name:'lease',release(){}}),removeStorage:async()=>{removals++;return true;}}),Worker,MessageChannel,WritableStream,SharedArrayBuffer,crossOriginIsolated:true,URL,Promise,Error,setTimeout:(callback,ms)=>setTimeout(callback,shortTimeout&&ms===30000?20:ms),clearTimeout});
 const Engine=exports.ArchiveEngine;
 {
  const engine=new Engine(),stream=new TransformStream(undefined,{highWaterMark:1},{highWaterMark:0});

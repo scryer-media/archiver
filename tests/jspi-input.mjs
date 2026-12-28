@@ -19,6 +19,7 @@ const node = {size, contents:{slice(start, end) {
           value.fill(start / W % 251);
           return {value};
         },
+        async cancel() {},
         releaseLock() { releases++; },
       };
     }};
@@ -58,6 +59,31 @@ assert.equal(releases, 4);
 assert.equal(cache.prepare(node, W), undefined);
 check(W, 4);
 assert.equal(sync, 2);
+assert.match(cache.metrics.asyncFailure, /Incomplete archive input stream/);
+
+// A stream that neither delivers nor fails is given up for the synchronous read.
+{
+  let cancelled = 0, released = 0, direct = 0;
+  const stuck = {size:W, contents:{slice(start, end) {
+    return {size:end-start, start, stream() {
+      return {getReader() {
+        return {read() { return new Promise(() => {}); }, async cancel() { cancelled++; }, releaseLock() { released++; }};
+      }};
+    }};
+  }}};
+  const stalled = cachedInputReads({reader:{readAsArrayBuffer(chunk) {
+    direct++;
+    return new Uint8Array(chunk.size).fill(9).buffer;
+  }}}, 5);
+  await stalled.prepare(stuck, 0);
+  assert.equal(stalled.metrics.asyncFallback, true);
+  assert.match(stalled.metrics.asyncFailure, /stalled/);
+  assert.deepEqual([cancelled, released], [1, 1]);
+  const out = new Uint8Array(3);
+  assert.equal(stalled.read({node:stuck}, out, 0, 3, 7), 3);
+  assert.deepEqual([...out], [9, 9, 9]);
+  assert.equal(direct, 1);
+}
 
 // Model the two WASI call signatures even on hosts without JSPI.
 const original = WebAssembly.Suspending;
@@ -92,6 +118,12 @@ try {
   fail = true;
   assert.equal(await pread(7, 8, 2, 0n, 32), 29);
   assert.equal(inputs.metrics.asyncFallback, true);
+  // A loader that passes the offset as two words is left to the original syscall.
+  assert.equal(pread(7, 8, 2, 0, 0, 32), 8);
+  assert.equal(input.installed, true);
+  const partial = new JspiInput();
+  partial.wrap(() => 8, false);
+  assert.equal(partial.installed, false, 'one hooked import is not an installed hook');
 
   // A failed refill after a successful prefix must not replay the first bytes.
   const retry = cachedInputReads({reader:{readAsArrayBuffer(chunk) {
@@ -115,7 +147,10 @@ try {
   else delete WebAssembly.Suspending;
 }
 
-if (supportsJspi() && typeof ReadableStreamBYOBReader === 'function') {
+if (!await supportsJspi() || typeof ReadableStreamBYOBReader !== 'function') {
+  if (process.env.ARCHIVER_REQUIRE_JSPI) throw Error('This Node runtime cannot suspend WebAssembly');
+  console.log('SKIP suspending input in the real worker: this Node runtime cannot suspend WebAssembly');
+} else {
   const file = new File([new Uint8Array(2*W+7)], 'test.bin');
   const {result} = await runWorker(file, 'create', {format:'7z'});
   assert.ifError(result.error);

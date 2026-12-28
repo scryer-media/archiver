@@ -8,7 +8,7 @@ import { engineAssets } from './wasm-variant.ts';
 import { DiskVolume } from './opfs';
 import { DirectOutput } from './direct-output';
 import { JspiOutput } from './jspi-output';
-import { JspiInput, runSuspending, supportsJspi } from './jspi';
+import { JspiInput, suspendingRun, supportsJspi } from './jspi';
 import { selectEntries } from './selection';
 const MEMORY_LIMIT = 128 * 1024 * 1024;
 function setZipMemberTimes(output: DirectOutput, entries: ArchiveEntry[]) {
@@ -38,15 +38,20 @@ self.onmessage = async ({ data }) => {
     const assets = engineAssets(import.meta.env.PROD ? import.meta.env.VITE_NATIVE_ENGINE_VERSION : undefined);
     const runtimeUrl = new URL(assets.script, self.location.origin).href;
     const { default: createModule } = await import(/* @vite-ignore */ runtimeUrl);
-    const canSuspend = supportsJspi();
-    const input = canSuspend && files.length && typeof Blob.prototype.stream === 'function' &&
+    // Suspending I/O is an optimisation over paths that exist without it:
+    // synchronous reads and the shared-memory folder helper.
+    const canSuspend = options.suspending !== false && await supportsJspi();
+    let input = canSuspend && files.length && typeof Blob.prototype.stream === 'function' &&
       typeof ReadableStreamBYOBReader === 'function' ? new JspiInput() : undefined;
-    if (op === 'extract' && options.outputDirectory && canSuspend) {
-      jspi = new JspiOutput(options.outputDirectory, data.progressPort);
-    }
+    if (op === 'extract' && options.outputDirectory && canSuspend) jspi = new JspiOutput(options.outputDirectory, data.progressPort);
     const module = await createModule({ wrapInput: input?.wrap, wrapDirectOutput: jspi?.wrap, locateFile: assets.locateFile, print: () => {}, printErr: (line:string) => { if (!import.meta.env.PROD) console.error('[engine]', line); } });
-    // An older cached loader cannot drain commands at syscall boundaries.
+    // An older cached loader hooks none of the imports, and one that hooks only
+    // some cannot drain every command at its syscall boundary.
     if (jspi && !jspi.installed) jspi = undefined;
+    if (input && !input.installed) { input.disable(); input = undefined; }
+    // Without a suspending entry point no hooked import may return a promise.
+    const suspended = jspi || input ? suspendingRun(module) : undefined;
+    if (!suspended) { jspi = undefined; input?.disable(); input = undefined; }
     // File-backed WORKERFS reads original input lazily. All mutations, copies,
     // dynamic output files and repair scratch data live under the private /out mount.
     const inputReads=mountInputs(module,files,names,message=>{inputFailure??=message;}, input);
@@ -54,7 +59,7 @@ self.onmessage = async ({ data }) => {
     installWriteBudget(module,budget);
     const runEngine=async (request:any)=>{
       const json = JSON.stringify(request);
-      const pointer = jspi || input?.installed ? await runSuspending(module, json) : module.ccall('engine_run','number',['string'],[json]);
+      const pointer = suspended ? await suspended(json) : module.ccall('engine_run','number',['string'],[json]);
       try{return JSON.parse(module.UTF8ToString(pointer));}finally{module._engine_free(pointer);}
     };
     let totals:{totalBytes:number;totalFiles:number}|undefined;
@@ -165,6 +170,7 @@ self.onmessage = async ({ data }) => {
     self.postMessage({ ...result, writeBudgetUsed:budget.used, directories, files: describedOutputs, metrics: { inputReads, diskBacked: !!volume, wasmMemoryBytes: module.ccall('engine_heap_bytes', 'number', [], []) } });
   } catch (error) {
     try { await jspi?.abort(); } catch {}
+    try { direct?.abort(); } catch {}
     try { direct?.close(); } catch {}
     try { volume?.close(); } catch {}
     self.postMessage({ writeBudgetUsed:budget?.used??0, outputLimited:!budget?.gate?.stopped&&!!budget?.failure, expansionStopped:!!budget?.gate?.stopped, error: budget?.gate?.stopped?.message??budget?.failure?.message??inputFailure??direct?.error?.message??(error instanceof Error ? error.message : String(error)) });
